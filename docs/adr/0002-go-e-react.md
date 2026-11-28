@@ -9,7 +9,7 @@ Serve un backend veloce, facile da distribuire e un frontend con un ecosistema a
 
 ## Decisione
 
-Backend in Go (versione minima 1.24). Frontend in React + TypeScript con Vite e Tailwind CSS, compilato e incorporato nel binario (`web/embed.go`).
+Backend in Go (versione minima 1.26). Frontend in React + TypeScript con Vite e Tailwind CSS, compilato e incorporato nel binario (`web/embed.go`).
 
 ## Alternative considerate
 

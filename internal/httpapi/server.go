@@ -32,7 +32,7 @@ type Options struct {
 // New builds the router.
 func New(o Options) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, securityHeaders)
+	r.Use(middleware.RequestID, middleware.Recoverer, securityHeaders)
 	r.Use(middleware.Timeout(60 * time.Second))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {

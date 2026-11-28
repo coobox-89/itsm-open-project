@@ -24,7 +24,7 @@ Open http://localhost:8080. Compose starts PostgreSQL, runs migrations, creates 
 
 ## Development
 
-Requirements: Go 1.24+, Node.js 22+, PostgreSQL 16. See the Italian README for commands, or run `make help`.
+Requirements: Go 1.26+, Node.js 22+, PostgreSQL 16. See the Italian README for commands, or run `make help`.
 
 ## Contributing
 
