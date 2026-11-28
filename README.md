@@ -1,0 +1,79 @@
+# ITSM (nome in codice)
+
+Piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA ed esperienza (XLA), assistente integrato con il provider che scegli, e in arrivo CMDB, asset, knowledge base, contratti, fornitori e progetti. Gira On-Prem o in SaaS con lo stesso codice.
+
+[English version](README.en.md)
+
+> Stato: pre-alpha. Questo repository contiene il primo vertical slice (ticket → SLA/XLA → suggerimento). Non usarlo in produzione.
+
+## Cosa fa oggi
+
+- **Ticket**: incidenti e richieste con stato, priorità, categoria e cronologia degli stati.
+- **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
+- **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
+- **Assistente**: sintesi, categoria, priorità e bozza di risposta. Funziona con OpenAI, Anthropic, Mistral, Ollama o qualsiasi endpoint compatibile OpenAI, oppure senza alcun modello (regole locali). Verso i provider esterni i dati personali (email, IBAN, codice fiscale, partita IVA, telefono, IP) vengono mascherati. Ogni suggerimento e la decisione dell'operatore (accettato, modificato, scartato) sono registrati.
+- **Multi-tenant** con Row-Level Security di PostgreSQL e **audit log** append-only a catena di hash.
+
+## Avvio rapido con Docker
+
+```sh
+docker compose up --build
+```
+
+Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, crea un tenant demo con tre ticket di esempio e abilita il login di sviluppo.
+
+Per collegare un modello, imposta le variabili nel file `docker-compose.yml`:
+
+| Variabile | Valori |
+|-----------|--------|
+| `ITSM_AI_PROVIDER` | `none`, `openai`, `anthropic`, `mistral`, `ollama`, `openai-compatible` |
+| `ITSM_AI_API_KEY` | chiave del provider (non serve per Ollama) |
+| `ITSM_AI_MODEL` | nome del modello |
+| `ITSM_AI_BASE_URL` | endpoint, obbligatorio per `openai-compatible` |
+
+## Sviluppo
+
+Requisiti: Go 1.24+, Node.js 22+, PostgreSQL 16.
+
+```sh
+make web            # compila il frontend in web/dist
+make build          # compila il binario bin/itsm (frontend incluso)
+export ITSM_DATABASE_URL=postgres://itsm:itsm@localhost:5432/itsm?sslmode=disable
+./bin/itsm seed     # migrazioni + tenant demo
+ITSM_DEV_AUTH=true ./bin/itsm all
+```
+
+Per il frontend con ricaricamento automatico: `cd web && npm run dev` (fa da proxy verso l'API su :8080).
+
+Test:
+
+```sh
+make test                 # test unitari
+make test-integration     # richiede ITSM_TEST_DATABASE_URL
+make lint                 # gofmt, go vet, typecheck del frontend
+```
+
+## Struttura
+
+```
+cmd/itsm          binario unico: all | api | worker | migrate | seed
+internal/sla      calendario lavorativo italiano e motore SLA
+internal/xla      punteggio di esperienza
+internal/ai       gateway multi-provider, mascheramento dati, regole locali
+internal/ticket   dominio ticket
+internal/db       connessione, migrazioni, RLS, audit
+internal/httpapi  API REST /api/v1
+internal/worker   job in background (scadenze SLA)
+web               frontend React + TypeScript
+api/openapi.yaml  contratto delle API
+docs/adr          decisioni architetturali
+```
+
+## Contribuire
+
+Leggi [CONTRIBUTING.md](CONTRIBUTING.md). Ogni commit richiede il sign-off DCO (`git commit -s`).
+Vulnerabilità: segui [SECURITY.md](SECURITY.md), non aprire issue pubbliche.
+
+## Licenza
+
+[GNU Affero General Public License v3.0](LICENSE). Il nome e il logo del progetto sono regolati da [TRADEMARKS.md](TRADEMARKS.md).
