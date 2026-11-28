@@ -1,0 +1,11 @@
+/bin/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.test
+*.out
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
