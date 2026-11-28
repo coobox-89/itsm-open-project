@@ -1,0 +1,43 @@
+# Ambiente di prova locale. Non usare in produzione: password di esempio e login di sviluppo.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: itsm
+      POSTGRES_PASSWORD: itsm
+      POSTGRES_DB: itsm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U itsm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seed:
+    build: .
+    command: ["seed"]
+    environment:
+      ITSM_DATABASE_URL: postgres://itsm:itsm@db:5432/itsm?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    command: ["all"]
+    ports:
+      - "8080:8080"
+    environment:
+      ITSM_DATABASE_URL: postgres://itsm:itsm@db:5432/itsm?sslmode=disable
+      ITSM_DEV_AUTH: "true"
+      ITSM_AI_PROVIDER: ${ITSM_AI_PROVIDER:-none}
+      ITSM_AI_API_KEY: ${ITSM_AI_API_KEY:-}
+      ITSM_AI_MODEL: ${ITSM_AI_MODEL:-}
+      ITSM_AI_BASE_URL: ${ITSM_AI_BASE_URL:-}
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

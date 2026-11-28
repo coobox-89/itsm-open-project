@@ -33,7 +33,7 @@ Per collegare un modello, imposta le variabili nel file `docker-compose.yml`:
 
 ## Sviluppo
 
-Requisiti: Go 1.24+, Node.js 22+, PostgreSQL 16.
+Requisiti: Go 1.26+, Node.js 22+, PostgreSQL 16.
 
 ```sh
 make web            # compila il frontend in web/dist

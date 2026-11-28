@@ -1,0 +1,248 @@
+openapi: 3.1.0
+info:
+  title: ITSM API
+  version: 0.1.0
+  description: API pubblica v1. La UI usa solo questi endpoint.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: /api/v1
+paths:
+  /session:
+    get:
+      summary: Sessione corrente
+      operationId: getSession
+      responses:
+        "200":
+          description: Sessione
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+  /tickets:
+    get:
+      summary: Elenco ticket, più recenti prima
+      operationId: listTickets
+      parameters:
+        - name: limit
+          in: query
+          description: Numero massimo di ticket (1-200, default 50)
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: Elenco
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Ticket" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Crea un ticket
+      operationId: createTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTicket" }
+      responses:
+        "201":
+          description: Creato
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Dettaglio ticket
+      operationId: getTicket
+      responses:
+        "200":
+          description: Ticket
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Aggiorna stato, priorità o categoria
+      operationId: updateTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTicket" }
+      responses:
+        "200":
+          description: Ticket aggiornato
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/suggestions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Chiede un suggerimento all'assistente
+      description: >
+        Con un provider esterno i dati personali vengono mascherati prima dell'invio.
+        Senza provider o in caso di errore si usano regole locali (meta.fallback = true).
+        L'interazione è registrata; la decisione si invia a /ai-interactions/{id}/decision.
+      operationId: suggest
+      responses:
+        "200":
+          description: Suggerimento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuggestionResult" }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/survey:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Registra il questionario di esperienza (ticket risolto o chiuso)
+      operationId: submitSurvey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Survey" }
+      responses:
+        "200":
+          description: Ticket con XLA aggiornata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "422": { $ref: "#/components/responses/Error" }
+  /ai-interactions/{id}/decision:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Registra la decisione dell'operatore su un suggerimento
+      description: Con "accepted" vengono applicate priorità e categoria suggerite.
+      operationId: decide
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accepted, edited, discarded] }
+      responses:
+        "204": { description: Registrata }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: Errore
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+  schemas:
+    Session:
+      type: object
+      properties:
+        authenticated: { type: boolean }
+        devMode: { type: boolean }
+        aiEnabled: { type: boolean }
+        user:
+          type: object
+          properties:
+            name: { type: string }
+    CreateTicket:
+      type: object
+      required: [type, title]
+      properties:
+        type: { type: string, enum: [incident, request] }
+        title: { type: string, minLength: 1, maxLength: 300 }
+        description: { type: string }
+        requester: { type: string }
+        category: { type: string }
+        priority: { type: integer, minimum: 1, maximum: 4 }
+    UpdateTicket:
+      type: object
+      properties:
+        status: { $ref: "#/components/schemas/Status" }
+        priority: { type: integer, minimum: 1, maximum: 4 }
+        category: { type: string }
+    Status:
+      type: string
+      enum: [new, in_progress, pending, resolved, closed]
+    Ticket:
+      type: object
+      required: [id, key, type, title, status, priority, sla, xla]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, examples: [INC-42] }
+        type: { type: string, enum: [incident, request] }
+        title: { type: string }
+        description: { type: string }
+        requester: { type: string }
+        category: { type: string }
+        priority: { type: integer, minimum: 1, maximum: 4 }
+        status: { $ref: "#/components/schemas/Status" }
+        reopened: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time }
+        sla: { $ref: "#/components/schemas/SLA" }
+        xla: { $ref: "#/components/schemas/XLA" }
+        survey: { $ref: "#/components/schemas/Survey" }
+    SLA:
+      type: object
+      description: Tempo di risoluzione in minuti lavorativi (calendario italiano).
+      properties:
+        state: { type: string, enum: [ok, at_risk, breached, paused, met] }
+        targetMinutes: { type: integer }
+        elapsedMinutes: { type: integer }
+        remainingMinutes: { type: integer }
+        percent: { type: integer }
+        dueAt: { type: string, format: date-time }
+    XLA:
+      type: object
+      properties:
+        score: { type: [number, "null"], minimum: 0, maximum: 100 }
+        band: { type: string, enum: [good, warning, critical, unknown] }
+        measured: { type: integer, description: Numero di segnali disponibili (0-3) }
+    Survey:
+      type: object
+      properties:
+        csat: { type: integer, minimum: 1, maximum: 5 }
+        ces: { type: integer, minimum: 1, maximum: 7 }
+        comment: { type: string }
+    SuggestionResult:
+      type: object
+      properties:
+        interactionId: { type: string, format: uuid }
+        warning: { type: string }
+        suggestion:
+          type: object
+          properties:
+            summary: { type: string }
+            category: { type: string }
+            priority: { type: integer }
+            draft: { type: string }
+            why: { type: string }
+            sentiment: { type: number, minimum: -1, maximum: 1 }
+        meta:
+          type: object
+          properties:
+            provider: { type: string }
+            model: { type: string }
+            promptVersion: { type: string }
+            redactions: { type: integer }
+            latencyMs: { type: integer }
+            fallback: { type: boolean }
