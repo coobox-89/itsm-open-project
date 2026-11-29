@@ -50,6 +50,9 @@ type Page struct {
 	Offset int            `json:"offset"`
 	Limit  int            `json:"limit"`
 	Counts map[string]int `json:"counts"`
+	// OpenByType counts the open tickets of each type the person may see,
+	// regardless of search, view and type filter: the menu shows them.
+	OpenByType map[string]int `json:"openByType"`
 }
 
 // Normalize fills defaults and rejects unknown values.
@@ -172,13 +175,36 @@ func (s *Service) Search(ctx context.Context, tenantID string, q Query) (Page, e
 		}
 		page.Counts = map[string]int{"open": open, "unassigned": unassigned, "pending": pending, "done": done, "all": all}
 
-		// SLA state of every open ticket that matches: needed for the counts
-		// of the SLA views, and for their pages.
-		rows, err := s.slaStates(ctx, tx, cfg, where, args)
+		visible, vargs := Query{Requesters: q.Requesters}.where()
+		rows, err := tx.Query(ctx, `SELECT t.type, count(*) FROM tickets t WHERE `+visible+` AND `+viewSQL["open"]+` GROUP BY t.type`, vargs...)
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
+		page.OpenByType = map[string]int{}
+		for _, typ := range Types {
+			page.OpenByType[typ] = 0
+		}
+		for rows.Next() {
+			var typ string
+			var n int
+			if err := rows.Scan(&typ, &n); err != nil {
+				rows.Close()
+				return err
+			}
+			page.OpenByType[typ] = n
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		// SLA state of every open ticket that matches: needed for the counts
+		// of the SLA views, and for their pages.
+		slaRows, err := s.slaStates(ctx, tx, cfg, where, args)
+		if err != nil {
+			return err
+		}
+		for _, r := range slaRows {
 			if r.state == "at_risk" || r.state == "breached" {
 				page.Counts["attention"]++
 				page.Counts[r.state]++
@@ -191,7 +217,7 @@ func (s *Service) Search(ctx context.Context, tenantID string, q Query) (Page, e
 		var ids []string
 		if slaViews[q.View] {
 			sel := []slaRow{}
-			for _, r := range rows {
+			for _, r := range slaRows {
 				if r.state == q.View || (q.View == "attention" && (r.state == "at_risk" || r.state == "breached")) {
 					sel = append(sel, r)
 				}

@@ -8,7 +8,7 @@ import { NewTicket } from "./NewTicket";
 import { SearchPalette } from "./Search";
 import { TicketDetail } from "./TicketDetail";
 import { TicketList } from "./TicketList";
-import { useStore } from "./store";
+import { typeLabel, useStore } from "./store";
 import { Avatar, Button } from "./ui";
 
 type View =
@@ -59,7 +59,13 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
   const [nav_, setNav] = useState(0);
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
-  const { session, toasts, error, toast } = useStore();
+  const { session, toasts, error, toast, openByType } = useStore();
+  const typeFilter = view.name === "tickets" ? new URLSearchParams("f=" + (view.filter ?? "")).get("t") : null;
+  // Requesters open only incidents and service requests.
+  const typeNav = (session?.user.role === "requester" ? ["incident", "request"] : ["incident", "problem", "change", "request"]).map((t) => ({
+    type: t,
+    label: typeLabel[t]!,
+  }));
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [tenantId, setTenantId] = useState("");
   const isAdmin = session?.user.role === "admin";
@@ -137,7 +143,32 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
                 {n.label}
               </a>
             );
-          })}
+          }).flatMap((el, i) =>
+            nav[i]!.hash !== "/ticket"
+              ? [el]
+              : [
+                  el,
+                  <ul key="types" className="ml-[1.35rem] space-y-0.5 border-l border-white/10 pl-2.5" aria-label="Ticket aperti per tipo">
+                    {typeNav.map((t) => {
+                      const on = typeFilter === t.type;
+                      return (
+                        <li key={t.type}>
+                          <a
+                            href={`#/ticket?f=open&t=${t.type}`}
+                            aria-current={on ? "page" : undefined}
+                            className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition ${on ? "bg-white/10 font-semibold text-white" : "hover:bg-white/5 hover:text-white"}`}
+                          >
+                            {t.label}
+                            <span className="tabular min-w-6 rounded-full bg-white px-1.5 py-px text-center text-[11px] font-bold text-ink-950" aria-label={`${openByType[t.type] ?? 0} aperti`}>
+                              {openByType[t.type] ?? "…"}
+                            </span>
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>,
+                ],
+          )}
           {isAdmin && <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Configurazione</p>}
           {isAdmin && <a
             href="#/admin"

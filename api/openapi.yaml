@@ -697,6 +697,10 @@ components:
           type: object
           description: Numero di ticket di ogni vista, con la stessa ricerca e lo stesso tipo
           additionalProperties: { type: integer }
+        openByType:
+          type: object
+          description: Ticket aperti di ogni tipo visibili alla persona, senza ricerca né filtri (per il menu)
+          additionalProperties: { type: integer }
     SavedView:
       type: object
       required: [name]

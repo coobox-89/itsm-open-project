@@ -71,6 +71,17 @@ test("workflow ITIL e Swarming", async ({ page }) => {
     }
   });
 
+  await test.step("il menu mostra i ticket aperti per tipo e apre la lista filtrata", async () => {
+    await open(page, "/");
+    const menu = page.getByLabel("Ticket aperti per tipo");
+    const open_ = (await api(page, "GET", "/tickets?view=open&limit=1")).body.openByType;
+    for (const [label, type] of [["Incident", "incident"], ["Problem", "problem"], ["Change", "change"], ["Service request", "request"]]) {
+      await expect(menu.getByRole("link", { name: new RegExp("^" + label) })).toContainText(String(open_[type]));
+    }
+    await menu.getByRole("link", { name: /^Change/ }).click();
+    await expect(page.getByLabel("Tipo di ticket")).toHaveValue("change");
+  });
+
   await test.step("la lista filtra per tipo", async () => {
     await open(page, "/ticket?f=all&t=change");
     const rows = page.locator("main ul li");

@@ -330,6 +330,7 @@ export interface TicketPage {
   offset: number;
   limit: number;
   counts: Record<ListView, number>;
+  openByType: Record<TicketType, number>;
 }
 export interface SavedView {
   id: string;

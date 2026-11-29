@@ -59,6 +59,13 @@ func TestSearchViewsSearchAndPaging(t *testing.T) {
 	if p.Total != 3 || len(p.Items) != 3 {
 		t.Fatalf("open view: total %d, items %d", p.Total, len(p.Items))
 	}
+	if o := p.OpenByType; o["incident"] != 2 || o["request"] != 1 || o["change"] != 0 {
+		t.Fatalf("open by type %v", o)
+	}
+	// The menu counts ignore the search and the type filter of the page.
+	if o := search(t, svc, tenant, ticket.Query{View: "all", Type: "change", Q: "vpn"}).OpenByType; o["incident"] != 2 {
+		t.Fatalf("open by type with filters %v", o)
+	}
 
 	// Accents do not matter, every word must match, codes are found.
 	if p := search(t, svc, tenant, ticket.Query{View: "all", Q: "attivita stampante"}); p.Total != 1 {
@@ -78,6 +85,9 @@ func TestSearchViewsSearchAndPaging(t *testing.T) {
 	own := search(t, svc, tenant, ticket.Query{View: "all", Requesters: []string{"anna rossi", "anna.rossi@example.com"}})
 	if own.Total != 2 || own.Counts["all"] != 2 {
 		t.Fatalf("requester sees %d tickets (counts %v)", own.Total, own.Counts)
+	}
+	if o := own.OpenByType; o["incident"] != 1 || o["request"] != 1 {
+		t.Fatalf("requester open by type %v", o)
 	}
 	if none := search(t, svc, tenant, ticket.Query{View: "all", Requesters: []string{}}); none.Total != 0 {
 		t.Fatalf("requester without identity sees %d tickets", none.Total)
