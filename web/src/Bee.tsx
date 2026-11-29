@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "react";
 import ape from "./assets/alveo/ape.webp";
-import apeAddome from "./assets/alveo/ape-addome.webp";
 import apePungiglione from "./assets/alveo/ape-pungiglione.webp";
 
-/* The Alveo mascot, from the approved artwork. Three layers cut from it:
-   the bee, the sting on its own (so it can withdraw and strike) and a mask of
-   the abdomen (for the violet mesh light). Coordinates are the artwork's
+/* The Alveo mascot, from the approved artwork. Two layers cut from it:
+   the bee and the sting on its own (so it can withdraw and strike); the
+   violet mesh light is clipped to the traced abdomen, behind the fists. Coordinates are the artwork's
    pixels; the files are 3× for sharp rendering. One 4.2 s cycle in CSS. */
 
 // Honeycomb mesh for the violet light, over the abdomen and the sting.
@@ -30,12 +29,13 @@ export function Bee({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="18 34 394 330" className={className} overflow="visible" role="img" aria-label="La mascotte di Alveo: un'ape decisa che carica con il pugno avanti, pronta a pungere">
       <defs>
-        <mask id="a-abd" maskUnits="userSpaceOnUse" x="0" y="0" width="420" height="400">
-          <image href={apeAddome} x="208.33" y="222.67" width="93.67" height="109.67" />
-        </mask>
         <mask id="a-sweep" maskUnits="userSpaceOnUse" x="0" y="150" width="420" height="260">
           <rect className="bee-band" x="150" y="170" width="200" height="56" fill="url(#a-band)" />
         </mask>
+        {/* The abdomen alone, traced on the artwork: the light never crosses the fists */}
+        <clipPath id="a-body">
+          <path d="M253.7,218.7 L268.3,216.7 L285.0,222.7 L295.0,232.7 L299.0,246.0 L300.3,262.7 L298.7,279.3 L295.0,292.7 L290.0,304.3 L285.0,314.3 L275.7,321.3 L263.3,325.3 L250.0,321.3 L238.3,314.7 L226.7,304.7 L216.3,294.0 L207.7,282.0 L203.7,269.3 L205.0,263.3 L212.3,258.0 L221.0,253.3 L232.3,250.3 L243.7,246.7 L250.3,240.0 L252.7,229.3Z" />
+        </clipPath>
         {/* Region below the socket: a withdrawing sting disappears into the body */}
         <clipPath id="a-socket">
           <path d="M246,298 L262,291 L280,293 L298,302 L340,330 L340,410 L200,410 L236,318Z" />
@@ -81,7 +81,7 @@ export function Bee({ className = "" }: { className?: string }) {
           </g>
 
           {/* Violet mesh light running down the abdomen */}
-          <g mask="url(#a-abd)">
+          <g clipPath="url(#a-body)">
             <g mask="url(#a-sweep)">
               <rect x="150" y="200" width="200" height="180" fill="#8b5cf6" opacity="0.55" />
               <path d={MESH} fill="none" stroke="#e9e2ff" strokeWidth="1.1" filter="url(#a-glow)" />
