@@ -135,7 +135,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
               <span className="block w-fit bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">Lo sciame risolve<span className="text-white">.</span></span>
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
-              Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.
+              Alveo nasce per rendere la gestione dei servizi IT più collaborativa, trasparente e sostenibile. Open source, senza lock-in, dalle operations per le operations.
             </p>
           </div>
           <div ref={beeRef} className="relative mx-auto mt-4 aspect-[394/330] w-[min(86vw,22rem)] sm:w-[min(60vw,26rem)] lg:mt-0 lg:w-full lg:max-w-[28rem]">
