@@ -1,3 +1,5 @@
+import { demoApi } from "./demo";
+
 export type SLAState = "ok" | "at_risk" | "breached" | "paused" | "met";
 export type XLABand = "good" | "warning" | "critical" | "unknown";
 export type Status = "new" | "in_progress" | "pending" | "resolved" | "closed";
@@ -52,6 +54,7 @@ export interface Suggestion {
 export interface Session {
   authenticated: boolean;
   devMode: boolean;
+  demo?: boolean;
   user: { name: string };
   aiEnabled: boolean;
 }
@@ -74,7 +77,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export const api = {
+const serverApi = {
   session: () => call<Session>("GET", "/session"),
   list: () => call<{ items: Ticket[] }>("GET", "/tickets").then((r) => r.items),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
@@ -88,3 +91,6 @@ export const api = {
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) =>
     call<Ticket>("POST", `/tickets/${id}/survey`, s),
 };
+
+// VITE_DEMO=true builds the static preview that runs entirely in the browser.
+export const api: typeof serverApi = import.meta.env.VITE_DEMO === "true" ? demoApi : serverApi;

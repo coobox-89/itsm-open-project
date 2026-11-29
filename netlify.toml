@@ -1,0 +1,9 @@
+# Anteprima pubblica: solo frontend, con dati fittizi gestiti nel browser.
+[build]
+  base = "web"
+  command = "npm ci && npm run build"
+  publish = "dist"
+
+[build.environment]
+  VITE_DEMO = "true"
+  NODE_VERSION = "22"

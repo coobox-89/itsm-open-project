@@ -53,6 +53,10 @@ make test-integration     # richiede ITSM_TEST_DATABASE_URL
 make lint                 # gofmt, go vet, typecheck del frontend
 ```
 
+### Anteprima senza server
+
+`VITE_DEMO=true npm run build` (in `web/`) produce un frontend statico che simula l'API nel browser con dati fittizi: ticket, SLA su calendario lavorativo, XLA e assistente con regole locali. I dati restano nel `localStorage` del browser. È la build usata dall'anteprima pubblica (`netlify.toml`).
+
 ## Struttura
 
 ```

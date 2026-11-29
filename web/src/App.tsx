@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Session, type Ticket } from "./api";
+import { resetDemo } from "./demo";
 import { NewTicket } from "./NewTicket";
 import { TicketDetail } from "./TicketDetail";
 import { Button, PriorityPill, SLABar, XLABadge, statusLabel } from "./ui";
@@ -41,6 +42,23 @@ export default function App() {
           </div>
         </div>
       </header>
+      {session?.demo && (
+        <div className="border-b border-amber-200 bg-amber-50">
+          <p className="mx-auto max-w-6xl px-4 py-2 text-xs text-amber-900">
+            Demo con dati fittizi: le modifiche restano solo in questo browser.{" "}
+            <button
+              className="underline"
+              onClick={() => {
+                resetDemo();
+                window.location.hash = "/";
+                window.location.reload();
+              }}
+            >
+              Ripristina i dati di esempio
+            </button>
+          </p>
+        </div>
+      )}
       <main className="mx-auto max-w-6xl px-4 py-6">
         {session && !session.authenticated ? (
           <p className="rounded-md bg-white p-6 text-sm ring-1 ring-slate-200">
