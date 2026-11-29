@@ -175,6 +175,42 @@ body {
 .bee-swoosh-2 {
   animation-delay: -1.2s;
 }
+/* Provider logos under the sign-in card: a slow loop that fades in and out
+   at the edges. Only transform animates. */
+.marquee {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee 40s linear infinite;
+}
+.marquee-set {
+  display: flex;
+  align-items: center;
+  gap: 36px;
+  padding-right: 36px;
+}
+.marquee-logo {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: #fff;
+  opacity: 0.85;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
 @keyframes aurora {
   from { transform: translate(-4%, -2%) scale(1); }
   to { transform: translate(5%, 3%) scale(1.12); }
