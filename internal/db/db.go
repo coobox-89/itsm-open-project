@@ -40,6 +40,17 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	goose.SetLogger(goose.NopLogger())
+	// Serialise migrations across processes: several replicas (or test
+	// packages) starting together must not apply the same migration twice.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(727001)"); err != nil {
+		return err
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock(727001)") }()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	return goose.UpContext(ctx, sqlDB, "migrations")
