@@ -289,6 +289,37 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 type Items<T> = { items: T[] };
+
+export type ListView = "open" | "attention" | "at_risk" | "breached" | "unassigned" | "pending" | "done" | "all";
+export type ListSort = "recent" | "oldest" | "updated" | "priority";
+export interface ListQuery {
+  view?: ListView;
+  q?: string;
+  sort?: ListSort;
+  offset?: number;
+  limit?: number;
+}
+export interface TicketPage {
+  items: Ticket[];
+  total: number;
+  offset: number;
+  limit: number;
+  counts: Record<ListView, number>;
+}
+export interface SavedView {
+  id: string;
+  name: string;
+  view: ListView;
+  q: string;
+  sort: ListSort;
+  createdAt: string;
+}
+
+function qs(q: ListQuery) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+  return p.toString();
+}
 type CategoryInput = Pick<Category, "name" | "description" | "color" | "active">;
 type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active">;
 
@@ -304,7 +335,11 @@ export const auth = {
 
 export const api = {
   session: () => call<Session>("GET", "/session"),
-  list: () => call<Items<Ticket>>("GET", "/tickets?limit=200").then((r) => r.items),
+  list: () => call<TicketPage>("GET", "/tickets?view=all&limit=200").then((r) => r.items),
+  page: (q: ListQuery) => call<TicketPage>("GET", `/tickets?${qs(q)}`),
+  views: () => call<Items<SavedView>>("GET", "/views").then((r) => r.items),
+  saveView: (v: Pick<SavedView, "name" | "view" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
+  deleteView: (id: string) => call<void>("DELETE", `/views/${id}`),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
   create: (t: { type: string; title: string; description: string; requester: string; category?: string; priority?: number; assignee?: string }) =>
     call<Ticket>("POST", "/tickets", t),

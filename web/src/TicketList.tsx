@@ -1,45 +1,132 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { go } from "./nav";
-import { Search } from "lucide-react";
-import type { Ticket } from "./api";
-import { matches } from "./Search";
-import { isOpen, useStore } from "./store";
+import { Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Loader2, Search, X } from "lucide-react";
+import { api, type ListSort, type ListView, type SavedView, type TicketPage } from "./api";
+import { useStore } from "./store";
 import { Avatar, Card, PriorityPill, SLABar, StatusPill, XLABadge, slaColor, stagger, timeAgo } from "./ui";
 
-const filters: { id: string; label: string; test: (t: Ticket) => boolean }[] = [
-  { id: "open", label: "Aperti", test: isOpen },
-  { id: "attention", label: "Da attenzionare", test: (t) => isOpen(t) && (t.sla.state === "at_risk" || t.sla.state === "breached") },
-  { id: "at_risk", label: "A rischio", test: (t) => isOpen(t) && t.sla.state === "at_risk" },
-  { id: "breached", label: "Scaduti", test: (t) => isOpen(t) && t.sla.state === "breached" },
-  { id: "unassigned", label: "Da assegnare", test: (t) => isOpen(t) && !t.assignee },
-  { id: "pending", label: "In attesa", test: (t) => t.status === "pending" },
-  { id: "done", label: "Risolti", test: (t) => !isOpen(t) },
-  { id: "all", label: "Tutti", test: () => true },
+const views: { id: ListView; label: string }[] = [
+  { id: "open", label: "Aperti" },
+  { id: "attention", label: "Da attenzionare" },
+  { id: "at_risk", label: "A rischio" },
+  { id: "breached", label: "Scaduti" },
+  { id: "unassigned", label: "Da assegnare" },
+  { id: "pending", label: "In attesa" },
+  { id: "done", label: "Risolti" },
+  { id: "all", label: "Tutti" },
 ];
 
+const sorts: { id: ListSort; label: string }[] = [
+  { id: "recent", label: "Più recenti" },
+  { id: "updated", label: "Aggiornati di recente" },
+  { id: "priority", label: "Priorità" },
+  { id: "oldest", label: "Meno recenti" },
+];
+
+const PAGE = 25;
+
+type State = { view: ListView; q: string; sort: ListSort; offset: number };
+
+/** Reads the list state from the address: #/ticket?f=<view>&q=…&s=…&p=… (also the older f=q:…). */
+function parse(raw: string | undefined): State {
+  const p = new URLSearchParams("f=" + (raw ?? ""));
+  const f = p.get("f") ?? "";
+  if (f.startsWith("q:")) return { view: "all", q: f.slice(2), sort: "recent", offset: 0 };
+  const view = (views.some((v) => v.id === f) ? f : "open") as ListView;
+  const sort = (sorts.some((s) => s.id === p.get("s")) ? p.get("s") : "recent") as ListSort;
+  const page = Math.max(1, Number(p.get("p")) || 1);
+  return { view, q: p.get("q") ?? "", sort, offset: (page - 1) * PAGE };
+}
+
+function hashOf(s: State) {
+  const p = new URLSearchParams({ f: s.view });
+  if (s.q.trim()) p.set("q", s.q.trim());
+  if (s.sort !== "recent") p.set("s", s.sort);
+  if (s.offset) p.set("p", String(s.offset / PAGE + 1));
+  return `#/ticket?${p.toString()}`;
+}
+
 export function TicketList({ initialFilter }: { initialFilter?: string }) {
-  const { tickets, categories } = useStore();
-  const q0 = initialFilter?.startsWith("q:") ? decodeURIComponent(initialFilter.slice(2)) : "";
-  const [filter, setFilter] = useState(q0 ? "all" : (initialFilter ?? "open"));
-  const [q, setQ] = useState(q0);
+  const { tickets, categories, toast } = useStore();
+  const [st, setSt] = useState<State>(() => parse(initialFilter));
+  const [typed, setTyped] = useState(st.q);
+  const [page, setPage] = useState<TicketPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState<SavedView[]>([]);
+  const [naming, setNaming] = useState<string | null>(null);
+  const seq = useRef(0);
 
-  // A new search from the top bar replaces whatever was typed here.
+  // A new search from the top bar (or a link) replaces what is shown here.
   useEffect(() => {
-    setQ(q0);
-    if (q0) setFilter("all");
-  }, [q0]);
+    const next = parse(initialFilter);
+    setSt(next);
+    setTyped(next.q);
+  }, [initialFilter]);
 
-  // Keep the address in step with the field, so reloading or searching again starts from what is shown.
-  const type = (v: string) => {
-    setQ(v);
-    const h = v.trim() ? `#/ticket?f=q:${encodeURIComponent(v.trim())}` : "#/ticket";
-    window.history.replaceState(null, "", h);
-  };
+  // Searching waits for a short pause in typing, then starts from the first page.
+  useEffect(() => {
+    if (typed === st.q) return;
+    const t = window.setTimeout(() => setSt((s) => ({ ...s, q: typed, offset: 0 })), 250);
+    return () => window.clearTimeout(t);
+  }, [typed, st.q]);
+
+  // Keep the address in step, so reloading or sharing the link shows the same list.
+  useEffect(() => {
+    window.history.replaceState(null, "", hashOf(st));
+  }, [st]);
+
+  const load = useCallback(async (s: State) => {
+    const n = ++seq.current;
+    setLoading(true);
+    try {
+      const p = await api.page({ view: s.view, q: s.q.trim(), sort: s.sort, offset: s.offset, limit: PAGE });
+      if (n !== seq.current) return;
+      setPage(p);
+      setError("");
+    } catch (e) {
+      if (n === seq.current) setError((e as Error).message);
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
+  }, []);
+
+  // Reload on every change of the list, and whenever the shared data refreshes (every 30 s or after an edit).
+  useEffect(() => {
+    void load(st);
+  }, [st, tickets, load]);
+
+  useEffect(() => {
+    api.views().then(setSaved).catch(() => setSaved([]));
+  }, []);
 
   const color = useMemo(() => Object.fromEntries(categories.map((c) => [c.name, c.color])), [categories]);
-  const f = filters.find((x) => x.id === filter) ?? filters[0]!;
-  const needle = q.trim();
-  const items = (tickets ?? []).filter(f.test).filter((t) => !needle || matches(needle, t.key, t.title, t.requester, t.assignee, t.category, t.description));
+  const items = page?.items ?? [];
+  const total = page?.total ?? 0;
+  const from = total ? st.offset + 1 : 0;
+  const to = Math.min(st.offset + PAGE, total);
+  const current = saved.find((v) => v.view === st.view && v.q === st.q.trim() && v.sort === st.sort);
+
+  const saveView = async (name: string) => {
+    try {
+      const v = await api.saveView({ name, view: st.view, q: st.q.trim(), sort: st.sort });
+      setSaved((xs) => [...xs, v].sort((a, b) => a.name.localeCompare(b.name, "it")));
+      setNaming(null);
+      toast(`Vista "${v.name}" salvata`);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
+  const removeView = async (v: SavedView) => {
+    try {
+      await api.deleteView(v.id);
+      setSaved((xs) => xs.filter((x) => x.id !== v.id));
+      toast(`Vista "${v.name}" eliminata`);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -48,54 +135,132 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
           <h1 className="text-2xl font-extrabold tracking-tight">Ticket</h1>
           <p className="text-sm text-slate-500">Incidenti e richieste, con SLA ed esperienza sempre in vista</p>
         </div>
-        <label className="relative sm:w-72">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            value={q}
-            type="search"
-            onChange={(e) => type(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (items.length === 1) go(`/ticket/${items[0]!.id}`);
-              }
-            }}
-            placeholder="Filtra per titolo, persona, codice…"
-            className="w-full rounded-xl border-0 bg-white py-2 pl-9 pr-3 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
-          />
-        </label>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <label className="relative sm:w-72">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={typed}
+              type="search"
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (typed === st.q && items.length === 1) go(`/ticket/${items[0]!.id}`);
+                  else setSt((s) => ({ ...s, q: typed, offset: 0 }));
+                }
+              }}
+              placeholder="Cerca per titolo, persona, codice…"
+              aria-label="Cerca nei ticket"
+              className="w-full rounded-xl border-0 bg-white py-2 pl-9 pr-3 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
+            />
+          </label>
+          <select
+            value={st.sort}
+            onChange={(e) => setSt((s) => ({ ...s, sort: e.target.value as ListSort, offset: 0 }))}
+            aria-label="Ordina"
+            className="rounded-xl border-0 bg-white py-2 pl-3 pr-8 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
+          >
+            {sorts.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
-        {filters.map((x) => {
-          const n = (tickets ?? []).filter(x.test).filter((t) => !needle || matches(needle, t.key, t.title, t.requester, t.assignee, t.category, t.description)).length;
-          const active = x.id === filter;
+        {views.map((x) => {
+          const active = x.id === st.view;
           return (
             <button
               key={x.id}
-              onClick={() => setFilter(x.id)}
+              onClick={() => setSt((s) => ({ ...s, view: x.id, offset: 0 }))}
               className={`flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-semibold transition ${
                 active ? "bg-ink-950 text-white shadow-lg shadow-ink-950/20" : "bg-white text-slate-600 ring-1 ring-line hover:text-ink-900"
               }`}
             >
               {x.label}
-              <span className={`tabular rounded-full px-1.5 text-[11px] ${active ? "bg-white/15" : "bg-canvas"}`}>{n}</span>
+              <span className={`tabular rounded-full px-1.5 text-[11px] ${active ? "bg-white/15" : "bg-canvas"}`}>{page?.counts[x.id] ?? "…"}</span>
             </button>
           );
         })}
       </div>
 
+      <div className="flex flex-wrap items-center gap-1.5">
+        {saved.map((v) => (
+          <span
+            key={v.id}
+            className={`group inline-flex items-center rounded-full text-xs font-semibold ring-1 transition ${
+              current?.id === v.id ? "bg-volt-500 text-white ring-volt-500" : "bg-white text-slate-600 ring-line hover:text-ink-900"
+            }`}
+          >
+            <button
+              onClick={() => {
+                setSt({ view: v.view, q: v.q, sort: v.sort, offset: 0 });
+                setTyped(v.q);
+              }}
+              className="inline-flex items-center gap-1.5 py-1 pl-3 pr-1.5"
+              title={`Apri la vista "${v.name}"`}
+            >
+              <Bookmark size={12} />
+              {v.name}
+            </button>
+            <button onClick={() => void removeView(v)} className="rounded-full p-1 pr-2 opacity-60 hover:opacity-100" aria-label={`Elimina la vista ${v.name}`}>
+              <X size={12} />
+            </button>
+          </span>
+        ))}
+        {naming === null ? (
+          !current && (
+            <button
+              onClick={() => setNaming("")}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border border-dashed border-volt-400/50 text-volt-600 hover:bg-volt-50"
+            >
+              <BookmarkPlus size={13} /> Salva questa vista
+            </button>
+          )
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (naming.trim()) void saveView(naming.trim());
+            }}
+            className="inline-flex items-center gap-1.5"
+          >
+            <input
+              autoFocus
+              value={naming}
+              maxLength={60}
+              onChange={(e) => setNaming(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setNaming(null)}
+              placeholder="Nome della vista"
+              aria-label="Nome della vista"
+              className="w-44 rounded-full border-0 bg-white px-3 py-1 text-xs ring-1 ring-volt-400 focus:outline-none focus:ring-2 focus:ring-volt-500"
+            />
+            <button type="submit" className="rounded-full bg-volt-500 px-3 py-1 text-xs font-bold text-white hover:bg-volt-600">
+              Salva
+            </button>
+            <button type="button" onClick={() => setNaming(null)} className="rounded-full px-2 py-1 text-xs font-semibold text-slate-500 hover:text-ink-900">
+              Annulla
+            </button>
+          </form>
+        )}
+      </div>
+
       <Card className="overflow-hidden">
-        {tickets === null ? (
+        {page === null && !error ? (
           <div className="space-y-2 p-4">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="ai-shimmer h-16 rounded-xl" />
             ))}
           </div>
+        ) : error ? (
+          <p className="p-10 text-center text-sm text-breach">{error}</p>
         ) : items.length === 0 ? (
-          <p className="p-10 text-center text-sm text-slate-500">Nessun ticket con questo filtro.</p>
+          <p className="p-10 text-center text-sm text-slate-500">{st.q.trim() ? "Nessun ticket trovato con questa ricerca." : "Nessun ticket con questo filtro."}</p>
         ) : (
-          <ul className="divide-y divide-line/70">
+          <ul className={`divide-y divide-line/70 transition-opacity ${loading ? "opacity-60" : ""}`}>
             {items.map((t, i) => (
               <li key={t.id} className="animate-rise" style={stagger(Math.min(i, 12), 35)}>
                 <a href={`#/ticket/${t.id}`} className="group relative flex flex-col gap-3 px-4 py-3.5 transition hover:bg-canvas/70 md:flex-row md:items-center md:gap-4 md:px-5">
@@ -134,6 +299,30 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
               </li>
             ))}
           </ul>
+        )}
+        {total > 0 && (
+          <div className="flex items-center justify-between gap-3 border-t border-line/70 px-4 py-2.5 text-xs text-slate-500 md:px-5">
+            <span className="tabular inline-flex items-center gap-2">
+              {loading && <Loader2 size={13} className="animate-spin" />}
+              {from}–{to} di {total}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setSt((s) => ({ ...s, offset: Math.max(0, s.offset - PAGE) }))}
+                disabled={st.offset === 0}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold ring-1 ring-line transition hover:bg-canvas disabled:opacity-40"
+              >
+                <ChevronLeft size={14} /> Precedenti
+              </button>
+              <button
+                onClick={() => setSt((s) => ({ ...s, offset: s.offset + PAGE }))}
+                disabled={to >= total}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold ring-1 ring-line transition hover:bg-canvas disabled:opacity-40"
+              >
+                Successivi <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
         )}
       </Card>
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, CornerDownLeft, Search as SearchIcon, Tag, Ticket as TicketIcon, User } from "lucide-react";
 import { go } from "./nav";
+import { api, type Ticket } from "./api";
 import { useStore } from "./store";
 import { Avatar, PriorityPill, StatusPill } from "./ui";
 
@@ -16,8 +17,26 @@ export function matches(needle: string, ...fields: (string | undefined)[]) {
 }
 
 export function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { tickets, people, categories } = useStore();
+  const { people, categories } = useStore();
   const [q, setQ] = useState("");
+  // Tickets are searched on the server, so every ticket is found, not only the ones loaded.
+  const [found, setFound] = useState<{ q: string; items: Ticket[] }>({ q: "", items: [] });
+
+  useEffect(() => {
+    const needle = q.trim();
+    if (!needle) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      api
+        .page({ view: "all", q: needle, limit: 6 })
+        .then((p) => live && setFound({ q: needle, items: p.items }))
+        .catch(() => live && setFound({ q: needle, items: [] }));
+    }, 150);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [q]);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
@@ -31,9 +50,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
   const hits = useMemo<Hit[]>(() => {
     const needle = q.trim();
     if (!needle) return [];
-    const ts = (tickets ?? [])
-      .filter((t) => matches(needle, t.key, t.title, t.requester, t.assignee, t.category, t.description))
-      .slice(0, 6)
+    const ts = (found.q === needle ? found.items : [])
       .map<Hit>((t) => ({
         id: `t${t.id}`,
         group: "Ticket",
@@ -83,7 +100,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
         ),
       }));
     return [...ts, ...ps, ...cs];
-  }, [q, tickets, people, categories]);
+  }, [q, found, people, categories]);
 
   const all = q.trim() ? [...hits, { id: "all", group: "Ticket" as const, hash: `/ticket?f=q:${encodeURIComponent(q.trim())}`, render: () => null }] : [];
   // The highlighted row must always exist in the current results, whatever the mouse hovered before.
@@ -137,7 +154,9 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
         </label>
         <div className="max-h-[55vh] overflow-y-auto p-2">
           {!q.trim() && <p className="px-3 py-6 text-center text-sm text-slate-500">Scrivi un codice (INC-1), un titolo, una persona o una categoria.</p>}
-          {q.trim() && hits.length === 0 && <p className="px-3 py-4 text-sm text-slate-500">Nessun risultato per “{q.trim()}”.</p>}
+          {q.trim() && hits.length === 0 && (
+            <p className="px-3 py-4 text-sm text-slate-500">{found.q === q.trim() ? `Nessun risultato per “${q.trim()}”.` : "Cerco…"}</p>
+          )}
           {all.map((h, i) => {
             const header = h.id !== "all" && h.group !== lastGroup;
             lastGroup = h.group;

@@ -187,61 +187,10 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 	return t, nil
 }
 
-// List returns the most recent tickets of the tenant.
+// List returns the most recent tickets of the tenant, in every status.
 func (s *Service) List(ctx context.Context, tenantID string, limit int) ([]Ticket, error) {
-	return s.list(ctx, tenantID, limit, nil)
-}
-
-// ListByRequester returns the most recent tickets opened by one person,
-// matched case-insensitively on any of the given names or addresses.
-func (s *Service) ListByRequester(ctx context.Context, tenantID string, limit int, who ...string) ([]Ticket, error) {
-	keys := []string{}
-	for _, w := range who {
-		if w = strings.ToLower(strings.TrimSpace(w)); w != "" {
-			keys = append(keys, w)
-		}
-	}
-	if len(keys) == 0 {
-		return []Ticket{}, nil
-	}
-	return s.list(ctx, tenantID, limit, keys)
-}
-
-func (s *Service) list(ctx context.Context, tenantID string, limit int, requesters []string) ([]Ticket, error) {
-	cfg, err := s.config(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	var out []Ticket
-	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+columns+` FROM tickets
-			WHERE $2::text[] IS NULL OR lower(trim(requester)) = ANY($2) ORDER BY created_at DESC LIMIT $1`, limit, requesters)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			t, err := scan(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, t)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		return s.loadDetails(ctx, tx, out)
-	})
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		s.decorate(&out[i], cfg)
-	}
-	return out, nil
+	p, err := s.Search(ctx, tenantID, Query{View: "all", Limit: limit})
+	return p.Items, err
 }
 
 // Get returns one ticket.
@@ -458,6 +407,19 @@ func (s *Service) decorate(t *Ticket, cfg Config) {
 	if t.History == nil {
 		t.History = []StatusEvent{}
 	}
+	in := slaInput(cfg, t)
+	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
+
+	sig := xla.Signals{Sentiment: t.sentiment, Reopened: t.Reopened}
+	if t.Survey != nil {
+		sig.CSAT, sig.CES = t.Survey.CSAT, t.Survey.CES
+	}
+	t.XLA = xla.Score(sig, cfg.Weights, cfg.Thresholds)
+}
+
+// slaInput turns the stored facts of a ticket into the SLA clock: the
+// target for its priority and a pause for every stretch spent pending.
+func slaInput(cfg Config, t *Ticket) sla.Input {
 	in := sla.Input{OpenedAt: t.CreatedAt, Target: cfg.Policy.ResolutionMinutes[t.Priority]}
 	if t.ResolvedAt != nil {
 		in.ResolvedAt = *t.ResolvedAt
@@ -475,13 +437,7 @@ func (s *Service) decorate(t *Ticket, cfg Config) {
 	if open != nil {
 		in.Pauses = append(in.Pauses, *open)
 	}
-	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
-
-	sig := xla.Signals{Sentiment: t.sentiment, Reopened: t.Reopened}
-	if t.Survey != nil {
-		sig.CSAT, sig.CES = t.Survey.CSAT, t.Survey.CES
-	}
-	t.XLA = xla.Score(sig, cfg.Weights, cfg.Thresholds)
+	return in
 }
 
 func looksLikeUUID(s string) bool {

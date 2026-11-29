@@ -64,6 +64,9 @@ func New(o Options) http.Handler {
 			r.Get("/categories", h.listCategories)
 			// Requesters reach these too, limited to their own tickets.
 			r.Get("/tickets", h.listTickets)
+			r.Get("/views", h.listViews)
+			r.Post("/views", h.saveView)
+			r.Delete("/views/{id}", h.deleteView)
 			r.Post("/tickets", h.createTicket)
 			r.Get("/tickets/{id}", h.getTicket)
 			r.Post("/tickets/{id}/survey", h.survey)
@@ -153,24 +156,61 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// listTickets returns one page of the list: a view (quick filter), search
+// terms, an order and an offset. Requesters only ever see their own tickets.
 func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	v := r.URL.Query()
+	q := ticket.Query{View: v.Get("view"), Q: v.Get("q"), Sort: v.Get("sort")}
+	q.Limit, _ = strconv.Atoi(v.Get("limit"))
+	q.Offset, _ = strconv.Atoi(v.Get("offset"))
 	p := principal(r)
-	var ts []ticket.Ticket
-	var err error
-	if p.Can(auth.RoleAgent) {
-		ts, err = h.o.Tickets.List(r.Context(), p.TenantID, limit)
-	} else {
-		ts, err = h.o.Tickets.ListByRequester(r.Context(), p.TenantID, limit, p.Name, p.Email)
+	if !p.Can(auth.RoleAgent) {
+		q.Requesters = []string{}
+		for _, who := range []string{p.Name, p.Email} {
+			if who = strings.ToLower(strings.TrimSpace(who)); who != "" {
+				q.Requesters = append(q.Requesters, who)
+			}
+		}
 	}
+	page, err := h.o.Tickets.Search(r.Context(), p.TenantID, q)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	if ts == nil {
-		ts = []ticket.Ticket{}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *handlers) listViews(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	vs, err := h.o.Tickets.ListViews(r.Context(), p.TenantID, p.UserID)
+	if err != nil {
+		fail(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": ts})
+	writeJSON(w, http.StatusOK, map[string]any{"items": vs})
+}
+
+func (h *handlers) saveView(w http.ResponseWriter, r *http.Request) {
+	var in ticket.SavedView
+	if !decode(w, r, &in) {
+		return
+	}
+	p := principal(r)
+	v, err := h.o.Tickets.SaveView(r.Context(), p.TenantID, p.UserID, in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, v)
+}
+
+func (h *handlers) deleteView(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	if err := h.o.Tickets.DeleteView(r.Context(), p.TenantID, p.UserID, chi.URLParam(r, "id")); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
