@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, Headset, Loader2, ShieldCheck, UserRound } from "lucide-react";
-import { auth, type AuthOptions, type AuthSession, type Role } from "./api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowRight, Loader2 } from "lucide-react";
+import { auth, type AuthOptions, type AuthSession } from "./api";
 import { Logo } from "./App";
 import { Bee, Swarm } from "./Bee";
 import { Hive } from "./Hive";
@@ -33,12 +33,39 @@ function ProviderIcon({ id }: { id: string }) {
   );
 }
 
-const demoIcon: Record<Role, ReactNode> = {
-  admin: <ShieldCheck size={16} />,
-  agent: <Headset size={16} />,
-  requester: <UserRound size={16} />,
+// AI providers Alveo connects to, shown under the sign-in card. Each logo is
+// used as a mask and painted white. Marks belong to their owners.
+const providerLogos = Object.entries(
+  import.meta.glob("./assets/providers/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>,
+).map(([path, url]) => ({ id: path.split("/").pop()!.replace(".svg", ""), url }));
+const providerNames: Record<string, string> = {
+  openai: "OpenAI", anthropic: "Anthropic", gemini: "Google Gemini", mistral: "Mistral AI", deepseek: "DeepSeek",
+  openrouter: "OpenRouter", groq: "Groq", fireworks_ai: "Fireworks AI", xai: "xAI", ollama: "Ollama",
 };
-const demoRole: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
+
+function ProviderMarquee() {
+  const row = [...providerLogos, ...providerLogos];
+  return (
+    <div className="mt-6">
+      <p className="text-center text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">L'assistente AI funziona con</p>
+      <div className="marquee mt-3" role="img" aria-label={`Compatibile con ${providerLogos.map((l) => providerNames[l.id] ?? l.id).join(", ")} e altri`}>
+        <div className="marquee-track" aria-hidden>
+          {[row, row].map((r, k) => (
+            <div className="marquee-set" key={k}>
+              {r.map((l, i) => (
+                <span key={`${l.id}-${i}`} className="marquee-logo" style={{ WebkitMaskImage: `url("${l.url}")`, maskImage: `url("${l.url}")` }} />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="mt-4 text-center text-[10.5px] leading-relaxed text-white/40">
+        Nomi e loghi appartengono ai rispettivi proprietari e sono mostrati solo per indicare la compatibilità. Alveo è un progetto open source
+        indipendente, non affiliato né approvato da questi fornitori.
+      </p>
+    </div>
+  );
+}
 
 const field =
   "block w-full rounded-xl border-0 bg-white/[0.07] px-3.5 py-2.5 text-sm text-white ring-1 ring-inset ring-white/15 placeholder:text-white/35 transition focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#ffb020]";
@@ -120,7 +147,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
         </section>
 
         {/* Sign-in card */}
-        <section ref={cardRef} className="glass relative w-full rounded-[28px] p-6 ring-1 ring-white/15 sm:p-8">
+        <section ref={cardRef} className="glass relative w-full min-w-0 rounded-[28px] p-6 ring-1 ring-white/15 sm:p-8">
           <h2 className="text-2xl font-extrabold tracking-tight">{mode === "login" ? "Bentornato" : "Crea il tuo spazio di lavoro"}</h2>
           <p className="mt-1 text-sm text-white/60">{mode === "login" ? "Accedi per gestire i ticket del tuo team." : "Diventi amministratore e inviti il tuo team quando vuoi."}</p>
 
@@ -196,26 +223,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
             </p>
           )}
 
-          {opts?.demo && (
-            <div className="mt-6 rounded-2xl bg-white/[0.06] p-4 ring-1 ring-white/10">
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/50">Prova la demo, con dati fittizi</p>
-              <div className="mt-3 grid grid-cols-3 gap-2">
-                {opts.demoAccounts.map((a) => (
-                  <button
-                    key={a.Role}
-                    onClick={() => void run(a.Role, () => auth.demo(a.Role))}
-                    disabled={!!busy}
-                    className="flex flex-col items-center gap-1 rounded-xl bg-white/[0.06] px-2 py-2.5 text-center ring-1 ring-white/10 transition hover:bg-white/[0.12] hover:ring-[#ffb020]/60 disabled:opacity-60"
-                    title={`Entra come ${a.Name}`}
-                  >
-                    <span className="text-[#ffc94d]">{busy === a.Role ? <Loader2 size={16} className="animate-spin" /> : demoIcon[a.Role]}</span>
-                    <span className="text-[12px] font-bold leading-tight">{demoRole[a.Role]}</span>
-                    <span className="text-[10px] leading-tight text-white/50">{a.Name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <ProviderMarquee />
           <p className="mt-6 text-center text-[11px] text-white/35">Open source · AGPL-3.0</p>
         </section>
       </div>

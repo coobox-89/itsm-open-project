@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
-/* Background honeycomb, built around the sign-in card: small cells grow
-   outwards from the card's edges, dense on the right of the page and thinning
-   towards the mascot, with a wavy rim around the card and only a few faint cells
-   behind its glass edge, so the form stays easy to read. Cells take the colours of the page gradient (blue, violet, magenta,
-   orange), each with a little light and depth.
+/* Background honeycomb around the sign-in card: dense on the right of the
+   page, thinning towards the mascot, with a wavy rim around the card and only
+   a few faint cells behind its glass edge, so the form stays easy to read.
+   Cells take the colours of the page gradient, each with a little bevel.
 
-   Kept light on purpose: one canvas, drawn frame by frame only while the hive
-   builds (under a second), then left still. No DOM node per cell, no filters,
-   nothing that runs after the build-up. Reduced motion draws it at once. */
+   Kept light on purpose: one static canvas, drawn once (and again only when
+   the layout changes). No DOM node per cell, no filters, no animation. */
 
-const R = 24, GAP = 2.5, POP = 0.32, BUILD = 0.85;
+const R = 24, GAP = 2.5;
 const STOPS: [number, [number, number, number]][] = [
   [0, [61, 90, 254]],
   [0.35, [122, 90, 248]],
@@ -76,8 +74,8 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     const cw = Math.sqrt(3) * R;
     const c = card ?? { l: W * 0.62, t: H * 0.15, r: W * 0.9, b: H * 0.85 };
     const narrow = W < 1024;
-    const out: { x: number; y: number; fill: string; o: number; d: number; lit: number }[] = [];
-    const ghosts: { x: number; y: number; d: number }[] = [];
+    const out: { x: number; y: number; fill: string; o: number; lit: number }[] = [];
+    const ghosts: { x: number; y: number }[] = [];
     for (let row = -1; row * R * 1.5 < H + R; row++) {
       for (let col = -1; col * cw < W + cw; col++) {
         const x = col * cw + (row % 2 ? cw / 2 : 0), y = row * R * 1.5;
@@ -91,7 +89,7 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
         const rim = -6 + n * 52;
         if (sd < rim) {
           // A few faint cells behind the glass near its edge, never across the fields.
-          if (sd > -46 && rnd() < 0.2) ghosts.push({ x, y, d: 0.3 + rnd() * 0.5 });
+          if (sd > -46 && rnd() < 0.2) ghosts.push({ x, y });
           continue;
         }
         // Solid to the right of the card's left edge, scattered beyond a wavy frontier.
@@ -108,7 +106,6 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
           x, y,
           fill: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
           o: 0.5 + Math.min(1, depth) * 0.25 + lit * 0.2,
-          d: 0, // set below
           lit,
         });
       }
@@ -116,20 +113,12 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     for (const g of ghosts) {
       const lit = rnd();
       const [r, gg, b] = mix(0.12 + (g.y / H) * 0.62 + ((W - g.x) / W) * 0.2);
-      out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, d: g.d, lit: lit * 0.3 });
+      out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, lit: lit * 0.3 });
     }
-    // Build-up from right to left that speeds up: a few single cells first,
-    // then more and more at once until the whole structure is in place.
-    const order = out.map((o, i) => ({ i, k: Math.min(o.x, W - cw) + (rnd() - 0.5) * 160 })).sort((a, b) => b.k - a.k);
-    const N = order.length, FIRST = 4;
-    order.forEach(({ i }, rank) => {
-      out[i].d = rank < FIRST ? rank * 0.07 : FIRST * 0.07 + (BUILD - FIRST * 0.07) * Math.pow((rank - FIRST) / Math.max(1, N - FIRST), 0.5);
-    });
     return out;
   }, [box]);
 
   const canvas = useRef<HTMLCanvasElement>(null);
-  const built = useRef(false);
   useEffect(() => {
     const cv = canvas.current, ctx = cv?.getContext("2d");
     if (!cv || !ctx || !cells.length) return;
@@ -142,46 +131,19 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     bevel.addColorStop(0, "rgba(255,255,255,0.3)");
     bevel.addColorStop(0.45, "rgba(255,255,255,0.04)");
     bevel.addColorStop(1, "rgba(5,6,26,0.35)");
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const end = Math.max(...cells.map((c) => c.d)) + POP;
-    let raf = 0, t0 = 0;
-    const draw = (t: number) => {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, cv.width, cv.height);
-      for (const c of cells) {
-        const p = Math.min(1, Math.max(0, (t - c.d) / POP));
-        if (p <= 0) continue;
-        // Ease out with a small overshoot; each cell slides in from the right.
-        const q = p - 1, e = 1 + 2.2 * q * q * q + 1.2 * q * q;
-        const sc = 0.3 + 0.7 * e, rot = (-Math.PI / 6) * (1 - p), cos = Math.cos(rot) * sc * dpr, sin = Math.sin(rot) * sc * dpr;
-        ctx.setTransform(cos, sin, -sin, cos, (c.x + 28 * (1 - p)) * dpr, c.y * dpr);
-        const a = Math.min(1, p / 0.6);
-        ctx.globalAlpha = c.o * a;
-        ctx.fillStyle = c.fill;
-        ctx.fill(inner);
-        ctx.globalAlpha = a;
-        ctx.fillStyle = bevel;
-        ctx.fill(inner);
-        ctx.globalAlpha = (0.06 + c.lit * 0.14) * a;
-        ctx.strokeStyle = "#fff";
-        ctx.stroke(rim);
-      }
+    ctx.strokeStyle = "#fff";
+    for (const c of cells) {
+      ctx.setTransform(dpr, 0, 0, dpr, c.x * dpr, c.y * dpr);
+      ctx.globalAlpha = c.o;
+      ctx.fillStyle = c.fill;
+      ctx.fill(inner);
       ctx.globalAlpha = 1;
-    };
-    // Animate once; later redraws (resize, card size) are instant.
-    if (reduce || built.current) {
-      draw(end);
-      return;
+      ctx.fillStyle = bevel;
+      ctx.fill(inner);
+      ctx.globalAlpha = 0.06 + c.lit * 0.14;
+      ctx.stroke(rim);
     }
-    const tick = (now: number) => {
-      if (!t0) t0 = now;
-      const t = (now - t0) / 1000;
-      draw(t);
-      if (t < end) raf = requestAnimationFrame(tick);
-      else built.current = true;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    ctx.globalAlpha = 1;
   }, [cells, box.w, box.h]);
 
   if (!box.w) return null;
