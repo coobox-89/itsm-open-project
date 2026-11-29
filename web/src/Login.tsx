@@ -3,6 +3,7 @@ import { ArrowRight, Headset, Loader2, ShieldCheck, UserRound } from "lucide-rea
 import { auth, type AuthOptions, type AuthSession, type Role } from "./api";
 import { Logo } from "./App";
 import { Bee, Swarm } from "./Bee";
+import { Hive } from "./Hive";
 
 const providerLabel: Record<string, string> = { google: "Google", microsoft: "Microsoft", github: "GitHub" };
 
@@ -28,38 +29,6 @@ function ProviderIcon({ id }: { id: string }) {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden fill="currentColor">
       <path d="M12 .5C5.7.5.5 5.7.5 12c0 5.1 3.3 9.4 7.9 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 23.5 12C23.5 5.7 18.3.5 12 .5z" />
-    </svg>
-  );
-}
-
-// Honeycomb cells that light up one after another behind the mascot.
-const CELLS = [
-  [-30, 18, "#b9a8ff"], [8, 6, "#ffb020"], [46, 18, "#b9a8ff"], [84, 6, "#ff7a1a"], [-30, 62, "#ff7a1a"],
-  [84, 50, "#b9a8ff"], [122, 62, "#b9a8ff"], [-68, 40, "#b9a8ff"], [8, 94, "#b9a8ff"], [122, 18, "#ffb020"],
-  [-68, 84, "#ff7a1a"], [46, 106, "#ffb020"], [84, 94, "#b9a8ff"],
-] as const;
-
-function HexGlow() {
-  const r = 24, h = (p: number, q: number) =>
-    Array.from({ length: 6 }, (_, k) => {
-      const a = (Math.PI / 3) * k + Math.PI / 6;
-      return `${(p + r * Math.cos(a)).toFixed(1)},${(q + r * Math.sin(a)).toFixed(1)}`;
-    }).join(" ");
-  return (
-    <svg className="pointer-events-none absolute -inset-[30%] h-[160%] w-[160%]" viewBox="-110 -20 270 160" aria-hidden>
-      {CELLS.map(([x, y, c], i) => (
-        <polygon
-          key={i}
-          className="hex-cell"
-          points={h(x, y)}
-          fill={c}
-          fillOpacity="0.07"
-          stroke={c}
-          strokeOpacity="0.7"
-          strokeWidth="1.2"
-          style={{ animationDelay: `${(i * 0.47) % 6}s`, filter: `drop-shadow(0 0 4px ${c})` }}
-        />
-      ))}
     </svg>
   );
 }
@@ -122,18 +91,18 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
   return (
     <div className="login-bg relative min-h-screen overflow-hidden text-white">
       <div className="login-aurora pointer-events-none absolute -inset-40" aria-hidden />
-      <div className="login-comb pointer-events-none absolute inset-0" aria-hidden />
+      <Hive />
       <Swarm anchor={beeRef} />
 
       <div className="relative mx-auto grid min-h-screen max-w-7xl items-center gap-6 px-4 py-8 sm:px-8 lg:grid-cols-[1.25fr_minmax(0,27rem)] lg:gap-10">
         {/* Hero */}
-        <section className="relative lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-4">
+        <section className="relative lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-4">
           <div className="relative z-10">
             <div className="flex items-center gap-3">
               <Logo size={40} />
               <span className="text-xl font-extrabold tracking-[0.32em]">ALVEO</span>
             </div>
-            <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl">
+            <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl lg:text-[2.75rem] xl:text-5xl">
               Il service desk che{" "}
               <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">punge i problemi</span>.
             </h1>
@@ -141,8 +110,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
               Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.
             </p>
           </div>
-          <div ref={beeRef} className="relative mx-auto mt-4 aspect-[48/73] w-[min(56vw,17rem)] sm:w-[min(44vw,20rem)] lg:mt-0 lg:w-full lg:max-w-[22rem]">
-            <HexGlow />
+          <div ref={beeRef} className="relative mx-auto mt-4 aspect-[394/330] w-[min(86vw,22rem)] sm:w-[min(60vw,26rem)] lg:mt-0 lg:w-full lg:max-w-[28rem]">
             <div className="absolute inset-[20%] rounded-full bg-[#7a5af8]/35 blur-3xl" aria-hidden />
             <div className="bee-aim relative h-full w-full" style={{ ["--aim" as string]: `${aim}deg` }}>
               <Bee className="h-full w-full" />
