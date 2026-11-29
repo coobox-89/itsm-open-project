@@ -4,6 +4,7 @@ import "./index.css";
 import App from "./App";
 import { SESSION_EXPIRED, SIGNED_OUT, clearToken, loadToken, saveToken, type AuthSession } from "./api";
 import { Login } from "./Login";
+import { PublicApproval } from "./Approvals";
 import { StoreProvider } from "./store";
 
 // #/oauth?token=…&expires_in=… (or ?error=…) comes back from Google, Microsoft or GitHub.
@@ -21,6 +22,12 @@ const OAUTH = consumeOAuth();
 function Root() {
   const [token, setToken] = useState(loadToken);
   const [notice, setNotice] = useState(OAUTH.error);
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const on = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
 
   useEffect(() => {
     const expired = () => {
@@ -47,6 +54,9 @@ function Root() {
     setToken(s.access_token);
   };
 
+  // The approver opens the email link without signing in.
+  const approval = hash.match(/^#\/approvazione\/([^/?]+)/);
+  if (approval) return <PublicApproval token={decodeURIComponent(approval[1]!)} />;
   if (!token) return <Login onSignedIn={signedIn} notice={notice} />;
   return (
     <StoreProvider key={token}>

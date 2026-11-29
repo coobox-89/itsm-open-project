@@ -231,6 +231,96 @@ export interface AuthOptions {
   demoAccounts: { Role: Role; Name: string; Email: string }[];
 }
 
+export type NodeType = "trigger" | "condition" | "approval" | "email" | "notify" | "set_stage" | "set_field" | "assign" | "note";
+export interface FlowNode {
+  id: string;
+  type: NodeType;
+  position: { x: number; y: number };
+  data: Record<string, string>;
+}
+export interface FlowEdge {
+  id: string;
+  source: string;
+  sourceHandle?: string;
+  target: string;
+}
+export interface FlowGraph {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  graph: FlowGraph;
+  createdAt: string;
+  updatedAt: string;
+  runs: number;
+  waiting: number;
+}
+export interface AutomationTemplate {
+  key: string;
+  name: string;
+  description: string;
+  graph: FlowGraph;
+}
+export interface RunLog {
+  at: string;
+  node: string;
+  label: string;
+  ok: boolean;
+  message: string;
+}
+export interface AutomationRun {
+  id: string;
+  automationId: string;
+  automation: string;
+  ticketId: string;
+  ticketKey: string;
+  status: "running" | "waiting" | "done" | "failed";
+  node: string;
+  log: RunLog[];
+  startedAt: string;
+  updatedAt: string;
+}
+export interface Approval {
+  id: string;
+  ticketId: string;
+  ticketKey: string;
+  ticketTitle: string;
+  description: string;
+  requester: string;
+  category: string;
+  automation: string;
+  approverName: string;
+  approverEmail: string;
+  message: string;
+  status: "pending" | "approved" | "rejected";
+  comment: string;
+  decidedBy: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  link: string;
+  readAt?: string;
+  createdAt: string;
+}
+export interface OutboundEmail {
+  id: string;
+  ticketId?: string;
+  recipient: string;
+  subject: string;
+  body: string;
+  status: "queued" | "sent" | "stored" | "failed";
+  error?: string;
+  createdAt: string;
+  sentAt?: string;
+}
+
 // The session token lives in sessionStorage: it ends with the tab and is
 // never sent automatically, so there is nothing to forge cross-site.
 const TOKEN_KEY = "alveo_token";
@@ -399,4 +489,19 @@ export const api = {
   deleteAIConnection: (id: string) => call<void>("DELETE", `/admin/ai/connections/${id}`),
   testAIConnection: (id: string) => call<AITestResult>("POST", `/admin/ai/connections/${id}/test`),
   activateAI: (id: string) => call<Items<AIConnection>>("POST", "/admin/ai/active", { id }).then((r) => r.items),
+  automations: () => call<Items<Automation>>("GET", "/admin/automations").then((r) => r.items),
+  automationTemplates: () => call<Items<AutomationTemplate>>("GET", "/admin/automations/templates").then((r) => r.items),
+  saveAutomation: (a: { name: string; enabled: boolean; graph: FlowGraph }, id?: string) =>
+    id ? call<Automation>("PUT", `/admin/automations/${id}`, a) : call<Automation>("POST", "/admin/automations", a),
+  deleteAutomation: (id: string) => call<void>("DELETE", `/admin/automations/${id}`),
+  automationRuns: (id: string) => call<Items<AutomationRun>>("GET", `/admin/automations/${id}/runs?limit=30`).then((r) => r.items),
+  ticketAutomations: (id: string) => call<{ runs: AutomationRun[]; approvals: Approval[] }>("GET", `/tickets/${id}/automations`),
+  outbox: () => call<{ items: OutboundEmail[]; smtp: boolean }>("GET", "/admin/outbox"),
+  approvals: () => call<Items<Approval>>("GET", "/approvals").then((r) => r.items),
+  decideApproval: (id: string, d: { approve: boolean; comment: string }) => call<Approval>("POST", `/approvals/${id}/decision`, d),
+  approvalByToken: (token: string) => call<Approval>("GET", `/approvals/token/${encodeURIComponent(token)}`),
+  decideByToken: (token: string, d: { approve: boolean; comment: string }) =>
+    call<Approval>("POST", `/approvals/token/${encodeURIComponent(token)}/decision`, d),
+  notifications: () => call<{ items: AppNotification[]; unread: number }>("GET", "/notifications"),
+  readNotifications: (id = "") => call<void>("POST", "/notifications/read", { id }),
 };

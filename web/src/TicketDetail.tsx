@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Bot, Check, Clock, Crown, Hexagon, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
-import { api, type Person, type Suggestion, type Ticket, type Workflow } from "./api";
+import { api, type Approval, type AutomationRun, type Person, type Suggestion, type Ticket, type Workflow } from "./api";
+import { RunList } from "./flow";
 import { go } from "./nav";
 import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
@@ -139,6 +140,7 @@ export function TicketDetail({ id }: { id: string }) {
             </Card>
           )}
           {staff && wf && <WorkflowPanel ticket={t} wf={wf} mode={workflows?.mode ?? "itil"} onMove={(key, label) => run(api.update(t.id, { stage: key }), `Fase: ${label}`)} />}
+          {staff && <AutomationPanel ticketId={t.id} version={t.updatedAt} />}
           {staff && swarming && (
             <SwarmPanel
               ticket={t}
@@ -313,6 +315,47 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
           <Send size={15} /> {!staff ? "Invia" : kind === "reply" ? "Invia risposta" : "Salva nota"}
         </Button>
       </div>
+    </Card>
+  );
+}
+
+/** What the custom workflows did on this ticket, and who still has to approve. */
+function AutomationPanel({ ticketId, version }: { ticketId: string; version: string }) {
+  const [data, setData] = useState<{ runs: AutomationRun[]; approvals: Approval[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .ticketAutomations(ticketId)
+      .then((d) => live && setData(d))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ticketId, version]);
+  if (!data || (data.runs.length === 0 && data.approvals.length === 0)) return null;
+  const tone = { pending: "bg-amber-50 text-amber-800", approved: "bg-emerald-50 text-emerald-700", rejected: "bg-rose-50 text-rose-700" };
+  const word = { pending: "In attesa", approved: "Approvata", rejected: "Respinta" };
+  return (
+    <Card className="p-5">
+      <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Workflow personalizzati</p>
+      {data.approvals.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {data.approvals.map((a) => (
+            <li key={a.id} className="rounded-xl bg-canvas p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <ShieldCheck size={15} className="text-flare-500" /> Approvazione
+                </span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${tone[a.status]}`}>{word[a.status]}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                {a.status === "pending" ? `Chiesta a ${a.approverName || a.approverEmail} ${timeAgo(a.createdAt)}` : `${word[a.status]} da ${a.decidedBy}${a.comment ? `: «${a.comment}»` : ""}`}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <RunList runs={data.runs} showAutomation />
     </Card>
   );
 }

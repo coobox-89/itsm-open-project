@@ -492,12 +492,195 @@ paths:
             application/json:
               schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AIConnection" } } } }
 
+  /approvals:
+    get:
+      summary: Approvazioni chieste a chi ha effettuato l'accesso, in attesa per prime
+      operationId: listMyApprovals
+      responses:
+        "200":
+          description: Approvazioni
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } } }
+  /approvals/{id}/decision:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Approva o respinge dall'app; solo la persona a cui è stata chiesta
+      operationId: decideApproval
+      requestBody: { $ref: "#/components/requestBodies/Decision" }
+      responses:
+        "200": { $ref: "#/components/responses/Approval" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /approvals/token/{token}:
+    parameters:
+      - $ref: "#/components/parameters/ApprovalToken"
+    get:
+      summary: Richiesta di approvazione aperta dal link dell'email, senza accesso
+      operationId: getApprovalByToken
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Approval" }
+        "404": { $ref: "#/components/responses/Error" }
+  /approvals/token/{token}/decision:
+    parameters:
+      - $ref: "#/components/parameters/ApprovalToken"
+    post:
+      summary: Approva o respinge dal link dell'email, senza accesso
+      operationId: decideApprovalByToken
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/Decision" }
+      responses:
+        "200": { $ref: "#/components/responses/Approval" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /notifications:
+    get:
+      summary: Ultime notifiche in app di chi ha effettuato l'accesso
+      operationId: listNotifications
+      responses:
+        "200":
+          description: Notifiche
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  unread: { type: integer }
+  /notifications/read:
+    post:
+      summary: Segna come letta una notifica, o tutte se id è vuoto
+      operationId: readNotifications
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { id: { type: string } } } } }
+      responses:
+        "204": { description: Segnate come lette }
+  /tickets/{id}/automations:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Esecuzioni dei workflow e approvazioni del ticket (agente)
+      operationId: getTicketAutomations
+      responses:
+        "200":
+          description: Esecuzioni e approvazioni
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs: { type: array, items: { $ref: "#/components/schemas/AutomationRun" } }
+                  approvals: { type: array, items: { $ref: "#/components/schemas/Approval" } }
+  /admin/automations:
+    get:
+      summary: Workflow personalizzati (admin)
+      operationId: listAutomations
+      responses:
+        "200":
+          description: Workflow
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Automation" } } } } } }
+    post:
+      summary: Crea un workflow; se attivo il grafo deve essere completo (admin)
+      operationId: createAutomation
+      requestBody: { $ref: "#/components/requestBodies/Automation" }
+      responses:
+        "201": { $ref: "#/components/responses/Automation" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/automations/templates:
+    get:
+      summary: Workflow pronti da cui partire (admin)
+      operationId: listAutomationTemplates
+      responses:
+        "200":
+          description: Modelli
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        name: { type: string }
+                        description: { type: string }
+                        graph: { $ref: "#/components/schemas/AutomationGraph" }
+  /admin/automations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un workflow (admin)
+      operationId: updateAutomation
+      requestBody: { $ref: "#/components/requestBodies/Automation" }
+      responses:
+        "200": { $ref: "#/components/responses/Automation" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un workflow e le sue esecuzioni (admin)
+      operationId: deleteAutomation
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/automations/{id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Ultime esecuzioni di un workflow (admin)
+      operationId: listAutomationRuns
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+      responses:
+        "200":
+          description: Esecuzioni
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AutomationRun" } } } } } }
+  /admin/outbox:
+    get:
+      summary: Email inviate o conservate nella posta in uscita (admin)
+      operationId: listOutbox
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+      responses:
+        "200":
+          description: Posta in uscita
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/OutboundEmail" } }
+                  smtp: { type: boolean, description: Vero se un server SMTP consegna le email }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    ApprovalToken: { name: token, in: path, required: true, description: Spazio di lavoro e segreto del link, separati da un punto, schema: { type: string } }
   requestBodies:
+    Decision:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              approve: { type: boolean }
+              comment: { type: string, maxLength: 2000 }
+    Automation:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, graph]
+            properties:
+              name: { type: string, maxLength: 80 }
+              enabled: { type: boolean }
+              graph: { $ref: "#/components/schemas/AutomationGraph" }
     Category:
       required: true
       content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } }
@@ -520,6 +703,12 @@ components:
               model: { type: string }
               active: { type: boolean }
   responses:
+    Approval:
+      description: Approvazione
+      content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } }
+    Automation:
+      description: Workflow
+      content: { application/json: { schema: { $ref: "#/components/schemas/Automation" } } }
     Error:
       description: Errore
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -549,6 +738,103 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/AIConnection" } } }
 
   schemas:
+    AutomationGraph:
+      type: object
+      description: Il disegno dell'editor. Tipi di nodo trigger, condition, approval, email, notify, set_stage, set_field, assign, note; le uscite di condition sono yes e no, quelle di approval approved e rejected.
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: { type: string }
+              type: { type: string, enum: [trigger, condition, approval, email, notify, set_stage, set_field, assign, note] }
+              position: { type: object, properties: { x: { type: number }, y: { type: number } } }
+              data: { type: object, additionalProperties: { type: string } }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [source, target]
+            properties:
+              id: { type: string }
+              source: { type: string }
+              sourceHandle: { type: string }
+              target: { type: string }
+    Automation:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        graph: { $ref: "#/components/schemas/AutomationGraph" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        runs: { type: integer }
+        waiting: { type: integer }
+    AutomationRun:
+      type: object
+      properties:
+        id: { type: string }
+        automationId: { type: string }
+        automation: { type: string }
+        ticketId: { type: string }
+        ticketKey: { type: string }
+        status: { type: string, enum: [running, waiting, done, failed] }
+        node: { type: string }
+        log:
+          type: array
+          items:
+            type: object
+            properties:
+              at: { type: string, format: date-time }
+              node: { type: string }
+              label: { type: string }
+              ok: { type: boolean }
+              message: { type: string }
+        startedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Approval:
+      type: object
+      properties:
+        id: { type: string }
+        ticketId: { type: string }
+        ticketKey: { type: string }
+        ticketTitle: { type: string }
+        description: { type: string }
+        requester: { type: string }
+        category: { type: string }
+        automation: { type: string }
+        approverName: { type: string }
+        approverEmail: { type: string }
+        message: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        comment: { type: string }
+        decidedBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        body: { type: string }
+        link: { type: string }
+        readAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    OutboundEmail:
+      type: object
+      properties:
+        id: { type: string }
+        ticketId: { type: string }
+        recipient: { type: string }
+        subject: { type: string }
+        body: { type: string }
+        status: { type: string, enum: [queued, sent, stored, failed] }
+        error: { type: string }
+        createdAt: { type: string, format: date-time }
+        sentAt: { type: string, format: date-time }
     Error:
       type: object
       required: [error]
