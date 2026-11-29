@@ -128,18 +128,6 @@ body {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 56 16.2v32.4L28 64.8 0 48.6V16.2Z M28 64.8V97' fill='none' stroke='%23b9a8ff' stroke-opacity='0.16' stroke-width='1.2'/%3E%3C/svg%3E");
   mask-image: radial-gradient(70% 75% at 30% 55%, #000 0%, transparent 78%);
 }
-.hive-cell {
-  animation: hive-grow 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
-}
-.hive-pulse {
-  opacity: 0;
-  animation: hex-pulse 5.5s ease-in-out infinite;
-}
-@keyframes hive-grow {
-  from { opacity: 0; transform: translateX(28px) scale(0.3) rotate(-30deg); }
-  60% { opacity: 1; }
-  to { opacity: 1; transform: none; }
-}
 .glass {
   background: linear-gradient(160deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.04));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 40px 80px -30px rgb(0 0 0 / 0.6);
@@ -190,10 +178,6 @@ body {
 @keyframes aurora {
   from { transform: translate(-4%, -2%) scale(1); }
   to { transform: translate(5%, 3%) scale(1.12); }
-}
-@keyframes hex-pulse {
-  0%, 100% { opacity: 0; }
-  45% { opacity: 1; }
 }
 @keyframes bee-hover {
   0%, 100% { transform: translate(0, 0); }
