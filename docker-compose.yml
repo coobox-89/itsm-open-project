@@ -31,6 +31,8 @@ services:
     environment:
       ITSM_DATABASE_URL: postgres://itsm:itsm@db:5432/itsm?sslmode=disable
       ITSM_DEV_AUTH: "true"
+      ITSM_ENCRYPTION_KEY: ${ITSM_ENCRYPTION_KEY:-solo-sviluppo-cambiami-in-produzione-0001}
+      ITSM_AI_ALLOW_PRIVATE_URLS: "true"
       ITSM_AI_PROVIDER: ${ITSM_AI_PROVIDER:-none}
       ITSM_AI_API_KEY: ${ITSM_AI_API_KEY:-}
       ITSM_AI_MODEL: ${ITSM_AI_MODEL:-}

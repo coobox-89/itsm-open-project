@@ -93,3 +93,45 @@ func TestAnthropicProvider(t *testing.T) {
 		t.Fatalf("got %q %v", out, err)
 	}
 }
+
+func TestCatalogBuild(t *testing.T) {
+	for _, p := range Catalog {
+		base := ""
+		if p.RequiresBaseURL {
+			base = "https://llm.example.com"
+		}
+		pr, err := Build(p.ID, base, "sk-test-key-123456", p.Suggestions[0], nil)
+		if err != nil {
+			t.Fatalf("%s: %v", p.ID, err)
+		}
+		if pr.Name() != p.ID || pr.External() == p.SelfHosted {
+			t.Fatalf("%s: name %s external %v", p.ID, pr.Name(), pr.External())
+		}
+	}
+	if _, err := Build("openai", "", "", "gpt-4o", nil); err == nil {
+		t.Fatal("hosted provider without key accepted")
+	}
+	if _, err := Build("ollama", "", "", "qwen2.5:7b", nil); err == nil {
+		t.Fatal("ollama without base URL accepted")
+	}
+	if _, err := Build("openai", "", "k", "bad model; rm", nil); err == nil {
+		t.Fatal("invalid model accepted")
+	}
+}
+
+func TestValidateBaseURL(t *testing.T) {
+	for _, u := range []string{"http://example.com", "https://user:pw@example.com", "ftp://x", "https://127.0.0.1/v1", "https://10.0.0.5", "https://localhost:11434"} {
+		if _, err := ValidateBaseURL(u, false); err == nil {
+			t.Errorf("%s accepted", u)
+		}
+	}
+	if got, err := ValidateBaseURL("http://localhost:11434/", true); err != nil || got != "http://localhost:11434" {
+		t.Fatalf("private allowed: %q %v", got, err)
+	}
+}
+
+func TestExplain(t *testing.T) {
+	if Explain(HTTPError{Status: 401}) != "chiave API non valida o senza permessi" || Explain(HTTPError{Status: 429}) == "" {
+		t.Fatal("explain")
+	}
+}

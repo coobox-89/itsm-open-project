@@ -16,3 +16,5 @@ services:
         value: "true"
       - key: ITSM_SEED_DEMO
         value: "true"
+      - key: ITSM_ENCRYPTION_KEY
+        generateValue: true

@@ -5,16 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
 
-// Config selects and configures one provider for the installation.
-// Per-tenant selection arrives in the next slice.
+// Config selects the installation-wide provider from environment variables.
+// Each tenant can override it with its own connection from the admin console.
 type Config struct {
-	Provider string // none | openai | mistral | ollama | openai-compatible | anthropic
+	Provider string // none or a catalog id (openai, anthropic, gemini, mistral, ollama, openai-compatible, ...)
 	BaseURL  string
 	APIKey   string
 	Model    string
@@ -22,40 +21,11 @@ type Config struct {
 
 // NewProvider returns nil for "none" or an empty provider.
 func NewProvider(c Config, hc *http.Client) (Provider, error) {
-	if hc == nil {
-		hc = http.DefaultClient
-	}
 	switch strings.ToLower(c.Provider) {
 	case "", "none":
 		return nil, nil
-	case "openai":
-		return newOpenAICompatible("openai", or(c.BaseURL, "https://api.openai.com/v1"), c.APIKey, c.Model, true, hc)
-	case "mistral":
-		return newOpenAICompatible("mistral", or(c.BaseURL, "https://api.mistral.ai/v1"), c.APIKey, c.Model, true, hc)
-	case "ollama":
-		return newOpenAICompatible("ollama", or(c.BaseURL, "http://localhost:11434/v1"), c.APIKey, c.Model, false, hc)
-	case "openai-compatible":
-		// vLLM, LM Studio and other self-hosted servers. Treated as local:
-		// set the provider to "openai" semantics if the endpoint is a cloud API.
-		if c.BaseURL == "" {
-			return nil, errors.New("openai-compatible provider requires a base URL")
-		}
-		return newOpenAICompatible("openai-compatible", c.BaseURL, c.APIKey, c.Model, false, hc)
-	case "anthropic":
-		if c.Model == "" {
-			return nil, errors.New("anthropic provider requires a model name")
-		}
-		return &anthropic{baseURL: or(c.BaseURL, "https://api.anthropic.com"), apiKey: c.APIKey, model: c.Model, hc: hc}, nil
-	default:
-		return nil, fmt.Errorf("unknown AI provider %q", c.Provider)
 	}
-}
-
-func or(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
+	return Build(c.Provider, c.BaseURL, c.APIKey, c.Model, hc)
 }
 
 // openAICompatible covers OpenAI, Mistral, Ollama, vLLM and any server that
@@ -64,16 +34,6 @@ type openAICompatible struct {
 	name, baseURL, apiKey, model string
 	external                     bool
 	hc                           *http.Client
-}
-
-func newOpenAICompatible(name, baseURL, apiKey, model string, external bool, hc *http.Client) (Provider, error) {
-	if model == "" {
-		return nil, fmt.Errorf("%s provider requires a model name", name)
-	}
-	if external && apiKey == "" {
-		return nil, fmt.Errorf("%s provider requires an API key", name)
-	}
-	return &openAICompatible{name: name, baseURL: strings.TrimRight(baseURL, "/"), apiKey: apiKey, model: model, external: external, hc: hc}, nil
 }
 
 func (p *openAICompatible) Name() string   { return p.name }
@@ -172,7 +132,7 @@ func postJSON(ctx context.Context, hc *http.Client, url string, headers map[stri
 	}
 	if resp.StatusCode >= 300 {
 		// Do not echo the response body: it can contain the prompt.
-		return fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
+		return HTTPError{Status: resp.StatusCode}
 	}
 	return json.Unmarshal(data, out)
 }

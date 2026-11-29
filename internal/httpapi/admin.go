@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/coobox-89/itsm-open-project/internal/admin"
+	"github.com/coobox-89/itsm-open-project/internal/ai"
 )
 
 func (h *handlers) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -103,19 +104,113 @@ func (h *handlers) audit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": ev})
 }
 
-// system describes the installation: version and the AI provider set by the operator.
-func (h *handlers) system(w http.ResponseWriter, _ *http.Request) {
-	provider, model := h.o.AIProvider, h.o.AIModel
+// system describes the installation and the AI provider in use for the tenant.
+func (h *handlers) system(w http.ResponseWriter, r *http.Request) {
+	provider, model, source := h.o.AIProvider, h.o.AIModel, "installation"
 	if provider == "" {
-		provider, model = "none", "regole locali"
+		provider, model, source = "none", "regole locali", "none"
+	}
+	if h.o.Admin != nil {
+		if cs, err := h.o.Admin.AIConnections(r.Context(), tenantFrom(r)); err == nil {
+			for _, c := range cs {
+				if c.Active {
+					provider, model, source = c.Provider, c.Model, "tenant"
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":    Version,
-		"aiProvider": provider,
-		"aiModel":    model,
-		"aiEnabled":  h.o.AIEnabled,
-		"providers":  []string{"openai", "anthropic", "mistral", "ollama", "openai-compatible"},
+		"version":        Version,
+		"aiProvider":     provider,
+		"aiModel":        model,
+		"aiSource":       source,
+		"aiEnabled":      provider != "none",
+		"secretsReady":   h.o.Admin != nil && h.o.Admin.Secrets != nil,
+		"installAI":      h.o.AIProvider,
+		"installAIModel": h.o.AIModel,
 	})
+}
+
+// aiEnabled reports whether a model (installation default or tenant connection) is in use.
+func (h *handlers) aiEnabled(r *http.Request) bool {
+	if h.o.AIEnabled {
+		return true
+	}
+	if h.o.Admin == nil || h.o.DevTenantID == "" {
+		return false
+	}
+	cs, err := h.o.Admin.AIConnections(r.Context(), h.o.DevTenantID)
+	if err != nil {
+		return false
+	}
+	for _, c := range cs {
+		if c.Active {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *handlers) aiProviders(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": ai.Catalog})
+}
+
+func (h *handlers) aiConnections(w http.ResponseWriter, r *http.Request) {
+	cs, err := h.o.Admin.AIConnections(r.Context(), tenantFrom(r))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": cs})
+}
+
+func (h *handlers) saveAIConnection(w http.ResponseWriter, r *http.Request) {
+	var in admin.AIConnectionInput
+	if !decode(w, r, &in) {
+		return
+	}
+	id := chi.URLParam(r, "id")
+	c, err := h.o.Admin.SaveAIConnection(r.Context(), tenantFrom(r), actor(r), id, in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	code := http.StatusOK
+	if id == "" {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, c)
+}
+
+func (h *handlers) deleteAIConnection(w http.ResponseWriter, r *http.Request) {
+	if err := h.o.Admin.DeleteAIConnection(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id")); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) testAIConnection(w http.ResponseWriter, r *http.Request) {
+	res, err := h.o.Admin.TestAIConnection(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handlers) activateAIConnection(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := h.o.Admin.ActivateAIConnection(r.Context(), tenantFrom(r), actor(r), in.ID); err != nil {
+		fail(w, r, err)
+		return
+	}
+	h.aiConnections(w, r)
 }
 
 // Version is set at build time with -ldflags.

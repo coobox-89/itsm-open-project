@@ -22,14 +22,21 @@ docker compose up --build
 
 Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, crea un tenant demo con tre ticket di esempio e abilita il login di sviluppo.
 
-Per collegare un modello, imposta le variabili nel file `docker-compose.yml`:
+Ogni organizzazione collega i propri provider con la propria chiave API da **Console admin → Assistente**: OpenAI, Anthropic, Google Gemini, Mistral, DeepSeek, OpenRouter, Groq, Together AI, Fireworks AI, xAI, Ollama e qualsiasi endpoint compatibile OpenAI (vLLM, LM Studio, TGI). Le chiavi sono cifrate sul server (AES-256-GCM) con `ITSM_ENCRYPTION_KEY` e non tornano mai all'interfaccia, che ne mostra solo le ultime 4 cifre.
 
 | Variabile | Valori |
 |-----------|--------|
-| `ITSM_AI_PROVIDER` | `none`, `openai`, `anthropic`, `mistral`, `ollama`, `openai-compatible` |
+| `ITSM_ENCRYPTION_KEY` | segreto di almeno 32 caratteri; va conservato con i backup del database |
+| `ITSM_AI_ALLOW_PRIVATE_URLS` | `true` per collegare server di modelli su indirizzi privati (on-prem) |
+
+In alternativa si può impostare un provider predefinito per tutta l'installazione:
+
+| Variabile | Valori |
+|-----------|--------|
+| `ITSM_AI_PROVIDER` | `none`, `openai`, `anthropic`, `gemini`, `mistral`, `deepseek`, `openrouter`, `groq`, `together_ai`, `fireworks_ai`, `xai`, `ollama`, `openai-compatible` |
 | `ITSM_AI_API_KEY` | chiave del provider (non serve per Ollama) |
 | `ITSM_AI_MODEL` | nome del modello |
-| `ITSM_AI_BASE_URL` | endpoint, obbligatorio per `openai-compatible` |
+| `ITSM_AI_BASE_URL` | endpoint, obbligatorio per `ollama` e `openai-compatible` |
 
 ## Sviluppo
 
