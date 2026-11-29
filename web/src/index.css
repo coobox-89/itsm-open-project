@@ -1,9 +1,117 @@
 @import "tailwindcss";
 
+/* Identità visiva: barra laterale "ink" profonda, accento "flare" arancio-corallo
+   per l'azione, "volt" blu elettrico per l'assistente, semantici per SLA/XLA. */
+@font-face {
+  font-family: "Jakarta";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("../node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
+}
+
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Jakarta", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+
+  --color-ink-950: #080b17;
+  --color-ink-900: #0e1324;
+  --color-ink-800: #171d34;
+  --color-ink-700: #252c4a;
+  --color-ink-400: #8a92b2;
+  --color-ink-300: #b4bad3;
+
+  --color-canvas: #f4f5fa;
+  --color-line: #e3e6f0;
+
+  --color-flare-50: #fff2ee;
+  --color-flare-100: #ffe0d6;
+  --color-flare-400: #ff7a52;
+  --color-flare-500: #ff5b2e;
+  --color-flare-600: #ec4317;
+  --color-flare-700: #c4330f;
+
+  --color-volt-50: #eef1ff;
+  --color-volt-100: #dde3ff;
+  --color-volt-400: #6f86ff;
+  --color-volt-500: #3d5afe;
+  --color-volt-600: #2c45e0;
+  --color-volt-700: #2236b4;
+
+  --color-ok: #12b76a;
+  --color-risk: #f79009;
+  --color-breach: #f04438;
+  --color-pause: #8a92b2;
+
+  --animate-rise: rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.4s cubic-bezier(0.3, 1.4, 0.5, 1) both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-pulse-ring: pulse-ring 1.8s ease-out infinite;
+  --animate-float: float 6s ease-in-out infinite;
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(14px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.8); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgb(240 68 56 / 0.55); }
+    100% { box-shadow: 0 0 0 10px rgb(240 68 56 / 0); }
+  }
+  @keyframes float {
+    0%, 100% { transform: translate(0, 0); }
+    50% { transform: translate(18px, -14px); }
+  }
+}
+
+html,
+body {
+  background: var(--color-canvas);
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+  @apply text-ink-900 antialiased;
+  font-feature-settings: "ss01", "cv11";
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Testo con gradiente per i titoli d'impatto. */
+.text-gradient {
+  background: linear-gradient(100deg, var(--color-flare-500), #ff2e7e 45%, var(--color-volt-500));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ai-shimmer {
+  background: linear-gradient(90deg, var(--color-volt-50) 0%, var(--color-volt-100) 40%, #ffe3ef 55%, var(--color-volt-50) 80%);
+  background-size: 200% 100%;
+  @apply animate-shimmer;
+}
+
+.ai-border {
+  background:
+    linear-gradient(#fff, #fff) padding-box,
+    linear-gradient(120deg, var(--color-volt-500), #ff2e7e, var(--color-flare-500)) border-box;
+  border: 1.5px solid transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

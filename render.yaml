@@ -1,0 +1,18 @@
+# Demo pubblica: un servizio web con l'immagine Docker del repository.
+# Il database è un PostgreSQL esterno (ITSM_DATABASE_URL, da impostare come segreto).
+services:
+  - type: web
+    name: itsm-demo
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: ITSM_DATABASE_URL
+        sync: false
+      - key: ITSM_DEV_AUTH
+        value: "true"
+      - key: ITSM_SEED_DEMO
+        value: "true"

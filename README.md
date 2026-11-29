@@ -53,6 +53,10 @@ make test-integration     # richiede ITSM_TEST_DATABASE_URL
 make lint                 # gofmt, go vet, typecheck del frontend
 ```
 
+### Demo online
+
+La demo pubblica gira come un unico servizio (API, worker e frontend nella stessa immagine) collegato a un PostgreSQL gestito. `render.yaml` descrive il servizio: basta impostare `ITSM_DATABASE_URL`. Con `ITSM_SEED_DEMO=true` al primo avvio vengono creati organizzazione, categorie, persone e ticket di esempio, tutti fittizi.
+
 ## Struttura
 
 ```

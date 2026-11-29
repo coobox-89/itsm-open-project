@@ -7,5 +7,7 @@ export default defineConfig({
   server: {
     proxy: { "/api": "http://localhost:8080", "/healthz": "http://localhost:8080" },
   },
+  // Relative asset paths: the same build works at the domain root and under a sub-path (GitHub Pages).
+  base: "./",
   build: { outDir: "dist", emptyOutDir: true },
 });
