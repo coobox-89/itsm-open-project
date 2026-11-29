@@ -156,3 +156,26 @@ func TestSuggestDecideAndSurvey(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestCommentsSurviveStatusChange(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	a := newTenant(t, pool)
+
+	tk, err := svc.Create(ctx, a, "test", ticket.CreateInput{Type: "incident", Title: "Risposta e poi cambio stato"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddComment(ctx, a, "agente", tk.ID, ticket.CommentInput{Kind: "reply", Body: "Ci stiamo lavorando."}); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []string{"pending", "resolved"} {
+		got, err := svc.Update(ctx, a, "agente", tk.ID, ticket.UpdateInput{Status: ptr(st)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Comments) != 1 || got.Comments[0].Body != "Ci stiamo lavorando." {
+			t.Fatalf("after status %s: comments = %+v", st, got.Comments)
+		}
+	}
+}
