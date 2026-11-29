@@ -31,25 +31,26 @@ var validStatus = map[string]bool{"new": true, "in_progress": true, "pending": t
 
 // Ticket is the API representation, with computed SLA and XLA.
 type Ticket struct {
-	ID          string     `json:"id"`
-	Key         string     `json:"key"`
-	Type        string     `json:"type"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	Requester   string     `json:"requester"`
-	Category    string     `json:"category"`
-	Priority    int        `json:"priority"`
-	Status      string     `json:"status"`
-	Reopened    int        `json:"reopened"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
-	ResolvedAt  *time.Time `json:"resolvedAt,omitempty"`
-	SLA         sla.Status `json:"sla"`
-	XLA         xla.Result `json:"xla"`
-	Survey      *Survey    `json:"survey,omitempty"`
+	ID          string        `json:"id"`
+	Key         string        `json:"key"`
+	Type        string        `json:"type"`
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	Requester   string        `json:"requester"`
+	Category    string        `json:"category"`
+	Priority    int           `json:"priority"`
+	Status      string        `json:"status"`
+	Assignee    string        `json:"assignee"`
+	Reopened    int           `json:"reopened"`
+	CreatedAt   time.Time     `json:"createdAt"`
+	UpdatedAt   time.Time     `json:"updatedAt"`
+	ResolvedAt  *time.Time    `json:"resolvedAt,omitempty"`
+	SLA         sla.Status    `json:"sla"`
+	XLA         xla.Result    `json:"xla"`
+	Survey      *Survey       `json:"survey,omitempty"`
+	History     []StatusEvent `json:"history"`
 
 	sentiment *float64
-	history   []statusEvent
 }
 
 // Survey is the experience feedback left by the requester.
@@ -59,9 +60,18 @@ type Survey struct {
 	Comment string `json:"comment"`
 }
 
-type statusEvent struct {
-	Status string
-	At     time.Time
+// StatusEvent is one step of the ticket's status history.
+type StatusEvent struct {
+	Status string    `json:"status"`
+	At     time.Time `json:"at"`
+}
+
+// Config is the tenant configuration used to compute SLA and XLA.
+type Config struct {
+	Calendar   sla.Calendar
+	Policy     sla.Policy
+	Weights    xla.Weights
+	Thresholds xla.Thresholds
 }
 
 // Service is the ticket application service.
@@ -71,6 +81,16 @@ type Service struct {
 	Policy   sla.Policy
 	AI       *ai.Gateway
 	Now      func() time.Time
+	// Settings, when set, returns the tenant's own configuration; otherwise
+	// Calendar, Policy and the default XLA weights are used.
+	Settings func(ctx context.Context, tenantID string) (Config, error)
+}
+
+func (s *Service) config(ctx context.Context, tenantID string) (Config, error) {
+	if s.Settings != nil {
+		return s.Settings(ctx, tenantID)
+	}
+	return Config{Calendar: s.Calendar, Policy: s.Policy, Weights: xla.DefaultWeights(), Thresholds: xla.DefaultThresholds()}, nil
 }
 
 // CreateInput is the payload to open a ticket.
@@ -81,6 +101,7 @@ type CreateInput struct {
 	Requester   string `json:"requester"`
 	Category    string `json:"category"`
 	Priority    int    `json:"priority"`
+	Assignee    string `json:"assignee"`
 }
 
 func (in *CreateInput) normalize() error {
@@ -106,7 +127,7 @@ func (in *CreateInput) normalize() error {
 	return nil
 }
 
-const columns = `id, number, type, title, description, requester, category, priority, status,
+const columns = `id, number, type, title, description, requester, category, priority, status, assignee,
 	reopened, sentiment, created_at, updated_at, resolved_at`
 
 func scan(row pgx.Row) (Ticket, error) {
@@ -114,7 +135,7 @@ func scan(row pgx.Row) (Ticket, error) {
 	var number int64
 	var sentiment *float32
 	err := row.Scan(&t.ID, &number, &t.Type, &t.Title, &t.Description, &t.Requester, &t.Category,
-		&t.Priority, &t.Status, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt)
+		&t.Priority, &t.Status, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -132,15 +153,19 @@ func scan(row pgx.Row) (Ticket, error) {
 
 // Create opens a ticket and records its first status.
 func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateInput) (Ticket, error) {
+	cfg, err := s.config(ctx, tenantID)
+	if err != nil {
+		return Ticket{}, err
+	}
 	if err := in.normalize(); err != nil {
 		return Ticket{}, err
 	}
 	var t Ticket
-	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING `+columns,
-			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, s.Now()))
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING `+columns,
+			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), s.Now()))
 		if err != nil {
 			return err
 		}
@@ -148,23 +173,27 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 			tenantID, t.ID, t.CreatedAt); err != nil {
 			return err
 		}
-		t.history = []statusEvent{{"new", t.CreatedAt}}
+		t.History = []StatusEvent{{"new", t.CreatedAt}}
 		return db.Audit(ctx, tx, tenantID, actor, "ticket.created", "ticket", t.ID, map[string]any{"title": t.Title, "priority": t.Priority})
 	})
 	if err != nil {
 		return Ticket{}, err
 	}
-	s.decorate(&t)
+	s.decorate(&t, cfg)
 	return t, nil
 }
 
 // List returns the most recent tickets of the tenant.
 func (s *Service) List(ctx context.Context, tenantID string, limit int) ([]Ticket, error) {
+	cfg, err := s.config(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	var out []Ticket
-	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+columns+` FROM tickets ORDER BY created_at DESC LIMIT $1`, limit)
 		if err != nil {
 			return err
@@ -186,15 +215,19 @@ func (s *Service) List(ctx context.Context, tenantID string, limit int) ([]Ticke
 		return nil, err
 	}
 	for i := range out {
-		s.decorate(&out[i])
+		s.decorate(&out[i], cfg)
 	}
 	return out, nil
 }
 
 // Get returns one ticket.
 func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) {
+	cfg, err := s.config(ctx, tenantID)
+	if err != nil {
+		return Ticket{}, err
+	}
 	var t Ticket
-	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
 		t, err = getTx(ctx, tx, id)
 		if err != nil {
@@ -208,7 +241,7 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) 
 	if err != nil {
 		return Ticket{}, err
 	}
-	s.decorate(&t)
+	s.decorate(&t, cfg)
 	return t, nil
 }
 
@@ -224,10 +257,15 @@ type UpdateInput struct {
 	Status   *string `json:"status"`
 	Priority *int    `json:"priority"`
 	Category *string `json:"category"`
+	Assignee *string `json:"assignee"`
 }
 
 // Update applies changes and records status transitions.
 func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in UpdateInput) (Ticket, error) {
+	cfg, err := s.config(ctx, tenantID)
+	if err != nil {
+		return Ticket{}, err
+	}
 	if in.Status != nil && !validStatus[*in.Status] {
 		return Ticket{}, ValidationError{"stato non valido"}
 	}
@@ -235,7 +273,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		return Ticket{}, ValidationError{"la priorità va da 1 a 4"}
 	}
 	var t Ticket
-	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
 			return err
@@ -247,6 +285,9 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		if in.Category != nil && *in.Category != cur.Category {
 			changes["category"] = *in.Category
+		}
+		if in.Assignee != nil && strings.TrimSpace(*in.Assignee) != cur.Assignee {
+			changes["assignee"] = strings.TrimSpace(*in.Assignee)
 		}
 		if in.Status != nil && *in.Status != cur.Status {
 			changes["status"] = *in.Status
@@ -264,6 +305,11 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		if p, ok := changes["priority"]; ok {
 			if _, err := tx.Exec(ctx, `UPDATE tickets SET priority = $2 WHERE id = $1`, id, p); err != nil {
+				return err
+			}
+		}
+		if a, ok := changes["assignee"]; ok {
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET assignee = $2 WHERE id = $1`, id, a); err != nil {
 				return err
 			}
 		}
@@ -292,7 +338,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 	if err != nil {
 		return Ticket{}, err
 	}
-	s.decorate(&t)
+	s.decorate(&t, cfg)
 	return t, nil
 }
 
@@ -342,12 +388,12 @@ func (s *Service) loadDetails(ctx context.Context, tx pgx.Tx, ts []Ticket) error
 	}
 	for rows.Next() {
 		var id string
-		var ev statusEvent
+		var ev StatusEvent
 		if err := rows.Scan(&id, &ev.Status, &ev.At); err != nil {
 			rows.Close()
 			return err
 		}
-		ts[idx[id]].history = append(ts[idx[id]].history, ev)
+		ts[idx[id]].History = append(ts[idx[id]].History, ev)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -379,13 +425,16 @@ func (s *Service) loadDetails(ctx context.Context, tx pgx.Tx, ts []Ticket) error
 }
 
 // decorate computes SLA and XLA from the stored facts.
-func (s *Service) decorate(t *Ticket) {
-	in := sla.Input{OpenedAt: t.CreatedAt, Target: s.Policy.ResolutionMinutes[t.Priority]}
+func (s *Service) decorate(t *Ticket, cfg Config) {
+	if t.History == nil {
+		t.History = []StatusEvent{}
+	}
+	in := sla.Input{OpenedAt: t.CreatedAt, Target: cfg.Policy.ResolutionMinutes[t.Priority]}
 	if t.ResolvedAt != nil {
 		in.ResolvedAt = *t.ResolvedAt
 	}
 	var open *sla.Interval
-	for _, ev := range t.history {
+	for _, ev := range t.History {
 		if ev.Status == "pending" && open == nil {
 			open = &sla.Interval{Start: ev.At}
 		} else if ev.Status != "pending" && open != nil {
@@ -397,13 +446,13 @@ func (s *Service) decorate(t *Ticket) {
 	if open != nil {
 		in.Pauses = append(in.Pauses, *open)
 	}
-	t.SLA = sla.Evaluate(s.Calendar, in, s.Now())
+	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
 
 	sig := xla.Signals{Sentiment: t.sentiment, Reopened: t.Reopened}
 	if t.Survey != nil {
 		sig.CSAT, sig.CES = t.Survey.CSAT, t.Survey.CES
 	}
-	t.XLA = xla.Score(sig, xla.DefaultWeights(), xla.DefaultThresholds())
+	t.XLA = xla.Score(sig, cfg.Weights, cfg.Thresholds)
 }
 
 func looksLikeUUID(s string) bool {

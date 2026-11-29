@@ -53,9 +53,9 @@ make test-integration     # richiede ITSM_TEST_DATABASE_URL
 make lint                 # gofmt, go vet, typecheck del frontend
 ```
 
-### Anteprima senza server
+### Demo online
 
-`VITE_DEMO=true npm run build` (in `web/`) produce un frontend statico che simula l'API nel browser con dati fittizi: ticket, SLA su calendario lavorativo, XLA e assistente con regole locali. I dati restano nel `localStorage` del browser. È la build usata dall'anteprima pubblica (`netlify.toml`).
+La demo pubblica gira come un unico servizio (API, worker e frontend nella stessa immagine) collegato a un PostgreSQL gestito. `render.yaml` descrive il servizio: basta impostare `ITSM_DATABASE_URL`. Con `ITSM_SEED_DEMO=true` al primo avvio vengono creati organizzazione, categorie, persone e ticket di esempio, tutti fittizi.
 
 ## Struttura
 

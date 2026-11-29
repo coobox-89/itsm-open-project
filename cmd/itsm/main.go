@@ -14,9 +14,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/ai"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
@@ -42,6 +44,8 @@ configurazione (variabili d'ambiente):
   ITSM_DATABASE_URL   stringa di connessione PostgreSQL (obbligatoria)
   ITSM_ADDR           indirizzo di ascolto (default :8080)
   ITSM_DEV_AUTH       "true" per usare il tenant demo senza login (solo sviluppo)
+  ITSM_SEED_DEMO      "true" per creare i dati demo all'avvio di "all" (se mancano)
+  PORT                porta di ascolto se ITSM_ADDR non è impostata
   ITSM_AI_PROVIDER    none | openai | mistral | ollama | openai-compatible | anthropic
   ITSM_AI_BASE_URL    endpoint del provider (opzionale per i provider noti)
   ITSM_AI_API_KEY     chiave API del provider
@@ -94,12 +98,26 @@ func run(cmd string) error {
 		return nil
 	}
 
-	svc, aiEnabled, err := newTicketService(pool)
+	svc, aiInfo, err := newTicketService(pool)
 	if err != nil {
 		return err
 	}
-	if cmd == "seed" {
-		return seed(ctx, pool, svc)
+	adm := &admin.Service{Pool: pool}
+	svc.Settings = func(ctx context.Context, tenantID string) (ticket.Config, error) {
+		st, err := adm.Settings(ctx, tenantID)
+		if err != nil {
+			return ticket.Config{}, err
+		}
+		w, th := st.Weights()
+		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th}, nil
+	}
+	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
+		if err := seed(ctx, pool, svc, adm); err != nil {
+			return err
+		}
+		if cmd == "seed" {
+			return nil
+		}
 	}
 
 	errc := make(chan error, 2)
@@ -108,7 +126,7 @@ func run(cmd string) error {
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {
-		go func() { errc <- serve(ctx, svc, aiEnabled) }()
+		go func() { errc <- serve(ctx, svc, adm, aiInfo) }()
 	}
 	select {
 	case <-ctx.Done():
@@ -118,10 +136,16 @@ func run(cmd string) error {
 	}
 }
 
-func newTicketService(pool *pgxpool.Pool) (*ticket.Service, bool, error) {
+// aiInfo describes the configured AI provider for the admin console.
+type aiInfo struct {
+	enabled         bool
+	provider, model string
+}
+
+func newTicketService(pool *pgxpool.Pool) (*ticket.Service, aiInfo, error) {
 	cal, err := sla.DefaultItalianCalendar()
 	if err != nil {
-		return nil, false, err
+		return nil, aiInfo{}, err
 	}
 	p, err := ai.NewProvider(ai.Config{
 		Provider: os.Getenv("ITSM_AI_PROVIDER"),
@@ -130,11 +154,13 @@ func newTicketService(pool *pgxpool.Pool) (*ticket.Service, bool, error) {
 		Model:    os.Getenv("ITSM_AI_MODEL"),
 	}, &http.Client{Timeout: 45 * time.Second})
 	if err != nil {
-		return nil, false, fmt.Errorf("configurazione AI: %w", err)
+		return nil, aiInfo{}, fmt.Errorf("configurazione AI: %w", err)
 	}
+	info := aiInfo{}
 	if p == nil {
 		slog.Info("AI provider not configured: using local heuristics")
 	} else {
+		info = aiInfo{enabled: true, provider: p.Name(), model: p.Model()}
 		slog.Info("AI provider configured", "provider", p.Name(), "model", p.Model(), "external", p.External())
 	}
 	return &ticket.Service{
@@ -143,15 +169,18 @@ func newTicketService(pool *pgxpool.Pool) (*ticket.Service, bool, error) {
 		Policy:   sla.DefaultPolicy(),
 		AI:       ai.NewGateway(p),
 		Now:      time.Now,
-	}, p != nil, nil
+	}, info, nil
 }
 
-func serve(ctx context.Context, svc *ticket.Service, aiEnabled bool) error {
+func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiInfo) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
 		addr = ":8080"
+		if port := os.Getenv("PORT"); port != "" { // set by hosting platforms such as Render
+			addr = ":" + port
+		}
 	}
-	opts := httpapi.Options{Tickets: svc, AIEnabled: aiEnabled}
+	opts := httpapi.Options{Tickets: svc, Admin: adm, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model}
 	if strings.EqualFold(os.Getenv("ITSM_DEV_AUTH"), "true") {
 		opts.DevTenantID = DemoTenantID
 		slog.Warn("development login enabled: every request runs as the demo tenant; never use this in production")

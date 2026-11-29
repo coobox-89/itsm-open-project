@@ -1,10 +1,31 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, Bot, Check, Clock, ShieldCheck, Sparkles, Star, UserRound, Wand2, X } from "lucide-react";
 import { api, type Status, type Suggestion, type Ticket } from "./api";
-import { Button, PriorityPill, SLABar, XLABadge, formatDate, inputClass, statusLabel } from "./ui";
+import { go } from "./App";
+import { useStore } from "./store";
+import {
+  Avatar,
+  Button,
+  Card,
+  PriorityPill,
+  Ring,
+  StatusPill,
+  formatDate,
+  formatMinutes,
+  inputClass,
+  slaColor,
+  slaLabel,
+  stagger,
+  statusLabel,
+  timeAgo,
+  xlaLabel,
+} from "./ui";
 
-const nextStatuses: Status[] = ["new", "in_progress", "pending", "resolved", "closed"];
+const flow: Status[] = ["new", "in_progress", "pending", "resolved", "closed"];
+const xlaColor = { good: "var(--color-ok)", warning: "var(--color-risk)", critical: "var(--color-breach)", unknown: "#c4c9db" };
 
-export function TicketDetail({ id, aiEnabled, onBack }: { id: string; aiEnabled: boolean; onBack: () => void }) {
+export function TicketDetail({ id }: { id: string }) {
+  const { setTicket, toast, people, categories, session, refreshMeta } = useStore();
   const [t, setT] = useState<Ticket | null>(null);
   const [error, setError] = useState("");
 
@@ -12,112 +33,248 @@ export function TicketDetail({ id, aiEnabled, onBack }: { id: string; aiEnabled:
     api.get(id).then(setT).catch((e: Error) => setError(e.message));
   }, [id]);
 
-  const run = async (p: Promise<Ticket>) => {
-    setError("");
+  const run = async (p: Promise<Ticket>, msg?: string) => {
     try {
-      setT(await p);
+      const nt = await p;
+      setT(nt);
+      setTicket(nt);
+      if (msg) toast(msg);
+      void refreshMeta();
     } catch (e) {
-      setError((e as Error).message);
+      toast((e as Error).message, "error");
     }
   };
 
-  if (error && !t) return <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">{error}</p>;
-  if (!t) return <p className="text-sm text-slate-500">Caricamento…</p>;
+  if (error) return <p className="rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</p>;
+  if (!t) return <div className="ai-shimmer h-96 rounded-3xl" />;
+
+  const agents = people.filter((p) => p.role !== "requester" && p.active);
+  const catColor = categories.find((c) => c.name === t.category)?.color ?? "#8a92b2";
+  const slaPct = t.sla.state === "met" ? 100 : Math.min(100, t.sla.percent);
 
   return (
-    <div className="space-y-4">
-      <button onClick={onBack} className="text-sm text-indigo-700 hover:underline">
-        ← Tutti i ticket
+    <div className="space-y-5">
+      <button onClick={() => go("/ticket")} className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-ink-900">
+        <ArrowLeft size={16} /> Tutti i ticket
       </button>
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-        <article className="space-y-4 rounded-lg bg-white p-6 ring-1 ring-slate-200">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span className="font-mono">{t.key}</span>
-            <PriorityPill p={t.priority} />
-            <span>{t.type === "incident" ? "Incidente" : "Richiesta"}</span>
-            <span>· {t.category}</span>
-          </div>
-          <h1 className="text-xl font-semibold">{t.title}</h1>
-          <p className="text-sm text-slate-500">
-            {t.requester || "Richiedente non indicato"} · aperto il {formatDate(t.createdAt)}
-          </p>
-          <p className="whitespace-pre-wrap text-sm leading-6">{t.description || "Nessuna descrizione."}</p>
-          {error && <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-          <SuggestionCard ticket={t} aiEnabled={aiEnabled} onApplied={() => run(api.get(t.id))} />
-        </article>
 
-        <aside className="space-y-4">
-          <section className="space-y-3 rounded-lg bg-white p-4 ring-1 ring-slate-200">
-            <h2 className="text-sm font-semibold">Stato</h2>
-            <select
-              aria-label="Stato del ticket"
-              className={inputClass}
-              value={t.status}
-              onChange={(e) => run(api.update(t.id, { status: e.target.value as Status }))}
-            >
-              {nextStatuses.map((s) => (
-                <option key={s} value={s}>
-                  {statusLabel[s]}
-                </option>
+      {/* Header */}
+      <Card className="relative overflow-hidden p-6">
+        <div className="absolute inset-x-0 top-0 h-1.5" style={{ background: `linear-gradient(90deg, ${slaColor[t.sla.state]}, ${catColor})` }} />
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="font-mono font-bold text-slate-600">{t.key}</span>
+              <PriorityPill p={t.priority} />
+              <StatusPill s={t.status} />
+              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold" style={{ background: `${catColor}18`, color: catColor }}>
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: catColor }} />
+                {t.category}
+              </span>
+              <span>{t.type === "incident" ? "Incidente" : "Richiesta"}</span>
+            </div>
+            <h1 className="mt-2 text-2xl font-extrabold tracking-tight [text-wrap:balance]">{t.title}</h1>
+            <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+              <Avatar name={t.requester || "?"} size={26} />
+              <span className="font-semibold text-ink-900">{t.requester || "Richiedente non indicato"}</span>
+              <span>· aperto {timeAgo(t.createdAt)}</span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-5">
+            <Ring value={slaPct} color={slaColor[t.sla.state]} size={96} stroke={9}>
+              <div>
+                <p className="text-lg font-extrabold leading-none">{t.sla.state === "met" ? "✓" : `${Math.min(999, t.sla.percent)}%`}</p>
+                <p className="mt-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">SLA</p>
+              </div>
+            </Ring>
+            <Ring value={t.xla.score ?? 0} color={xlaColor[t.xla.band]} size={96} stroke={9}>
+              <div>
+                <p className="text-lg font-extrabold leading-none">{t.xla.score === null ? "–" : Math.round(t.xla.score)}</p>
+                <p className="mt-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">XLA</p>
+              </div>
+            </Ring>
+          </div>
+        </div>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-[1fr_22rem]">
+        <div className="space-y-5">
+          <Card className="p-6">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">Descrizione</h2>
+            <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
+          </Card>
+
+          {session?.assistantEnabled !== false && (
+            <Assistant ticket={t} aiEnabled={session?.aiEnabled ?? false} onApplied={(nt) => run(Promise.resolve(nt))} />
+          )}
+
+          <Card className="p-6">
+            <h2 className="mb-4 text-xs font-bold uppercase tracking-wider text-slate-400">Cronologia</h2>
+            <ol className="relative space-y-4 border-l-2 border-line pl-6">
+              {t.history.map((h, i) => (
+                <li key={i} className="animate-rise relative" style={stagger(i, 80)}>
+                  <span
+                    className="absolute -left-[33px] grid h-4 w-4 place-items-center rounded-full ring-4 ring-white"
+                    style={{ background: i === t.history.length - 1 ? "var(--color-flare-500)" : "#c4c9db" }}
+                  />
+                  <p className="text-sm font-semibold">{statusLabel[h.status]}</p>
+                  <p className="text-xs text-slate-500">{formatDate(h.at)}</p>
+                </li>
               ))}
-            </select>
-            <label className="block text-sm">
-              Priorità
-              <select
-                className={`${inputClass} mt-1`}
-                value={t.priority}
-                onChange={(e) => run(api.update(t.id, { priority: Number(e.target.value) }))}
-              >
-                {[1, 2, 3, 4].map((p) => (
-                  <option key={p} value={p}>
-                    P{p}
-                  </option>
+            </ol>
+          </Card>
+        </div>
+
+        <aside className="space-y-5">
+          <Card className="space-y-4 p-5">
+            <div>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Stato</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {flow.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => s !== t.status && run(api.update(t.id, { status: s }), `Stato: ${statusLabel[s]}`)}
+                    className={`rounded-xl px-2 py-2 text-xs font-bold transition ${
+                      s === t.status ? "bg-ink-950 text-white shadow-md" : "bg-canvas text-slate-600 hover:bg-slate-100 hover:text-ink-900"
+                    }`}
+                  >
+                    {statusLabel[s]}
+                  </button>
                 ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Priorità</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[1, 2, 3, 4].map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => p !== t.priority && run(api.update(t.id, { priority: p }), `Priorità P${p}`)}
+                    className={`rounded-xl py-2 text-xs font-extrabold transition ${
+                      p === t.priority
+                        ? p === 1
+                          ? "bg-breach text-white"
+                          : p === 2
+                            ? "bg-flare-500 text-white"
+                            : "bg-volt-500 text-white"
+                        : "bg-canvas text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    P{p}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="block">
+              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">Assegnato a</span>
+              <div className="flex items-center gap-2">
+                {t.assignee ? <Avatar name={t.assignee} size={36} /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-canvas text-slate-400"><UserRound size={18} /></span>}
+                <select
+                  className={inputClass}
+                  value={t.assignee}
+                  onChange={(e) => run(api.update(t.id, { assignee: e.target.value }), e.target.value ? `Assegnato a ${e.target.value}` : "Assegnazione rimossa")}
+                >
+                  <option value="">Nessuno</option>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.name}>
+                      {a.name} · {a.team}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </label>
+            <label className="block">
+              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">Categoria</span>
+              <select className={inputClass} value={t.category} onChange={(e) => run(api.update(t.id, { category: e.target.value }), "Categoria aggiornata")}>
+                {categories
+                  .filter((c) => c.active || c.name === t.category)
+                  .map((c) => (
+                    <option key={c.id}>{c.name}</option>
+                  ))}
+                {!categories.some((c) => c.name === t.category) && <option>{t.category}</option>}
               </select>
             </label>
-          </section>
-          <section className="space-y-2 rounded-lg bg-white p-4 ring-1 ring-slate-200">
-            <h2 className="text-sm font-semibold">SLA di risoluzione</h2>
-            <SLABar sla={t.sla} />
-            {t.status === "pending" && <p className="text-xs text-slate-500">Il tempo è fermo mentre si attende il richiedente.</p>}
-          </section>
-          <section className="space-y-2 rounded-lg bg-white p-4 ring-1 ring-slate-200">
+          </Card>
+
+          <Card className="p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Esperienza (XLA)</h2>
-              <XLABadge xla={t.xla} />
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">SLA di risoluzione</p>
+              <span className="inline-flex items-center gap-1 text-xs font-bold" style={{ color: slaColor[t.sla.state] }}>
+                <Clock size={13} /> {slaLabel[t.sla.state]}
+              </span>
             </div>
-            <p className="text-xs text-slate-500">
-              Calcolata su soddisfazione, sforzo percepito e tono dei messaggi. Segnali disponibili: {t.xla.measured} di 3.
-            </p>
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+              <div className="rounded-xl bg-canvas p-3">
+                <dt className="text-[11px] font-semibold text-slate-500">Obiettivo</dt>
+                <dd className="tabular font-bold">{formatMinutes(t.sla.targetMinutes)}</dd>
+              </div>
+              <div className="rounded-xl bg-canvas p-3">
+                <dt className="text-[11px] font-semibold text-slate-500">{t.sla.remainingMinutes >= 0 ? "Rimanente" : "Oltre"}</dt>
+                <dd className="tabular font-bold">{formatMinutes(Math.abs(t.sla.remainingMinutes))}</dd>
+              </div>
+            </dl>
+            {t.sla.dueAt && t.sla.state !== "met" && <p className="mt-3 text-xs text-slate-500">Scadenza {formatDate(t.sla.dueAt)}, orario lavorativo e festività escluse.</p>}
+            {t.status === "pending" && <p className="mt-2 text-xs font-semibold text-slate-500">Orologio fermo mentre si attende il richiedente.</p>}
+          </Card>
+
+          <Card className="p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Esperienza (XLA)</p>
+              <span className="text-xs font-bold" style={{ color: xlaColor[t.xla.band] }}>
+                {xlaLabel[t.xla.band]}
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">Soddisfazione, sforzo percepito e tono dei messaggi: {t.xla.measured} segnali su 3.</p>
             {t.status === "resolved" || t.status === "closed" ? (
-              <SurveyForm ticket={t} onSubmit={(s) => run(api.survey(t.id, s))} />
+              <SurveyForm ticket={t} onSubmit={(s) => run(api.survey(t.id, s), "Grazie, risposta registrata")} />
             ) : (
-              <p className="text-xs text-slate-500">Il questionario si apre quando il ticket è risolto.</p>
+              <p className="mt-3 rounded-xl bg-canvas p-3 text-xs text-slate-500">Il questionario si apre quando il ticket è risolto.</p>
             )}
-          </section>
+          </Card>
         </aside>
       </div>
     </div>
   );
 }
 
-function SuggestionCard({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled: boolean; onApplied: () => void }) {
+function useTypewriter(text: string, speed = 12) {
+  const [out, setOut] = useState("");
+  useEffect(() => {
+    setOut("");
+    if (!text) return;
+    let i = 0;
+    const t = window.setInterval(() => {
+      i += 2;
+      setOut(text.slice(0, i));
+      if (i >= text.length) window.clearInterval(t);
+    }, speed);
+    return () => window.clearInterval(t);
+  }, [text, speed]);
+  return out;
+}
+
+function Assistant({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled: boolean; onApplied: (t: Ticket) => void }) {
+  const { toast } = useStore();
   const [s, setS] = useState<Suggestion | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState("");
-  const [error, setError] = useState("");
+  const typed = useTypewriter(s?.suggestion.draft ?? "");
+  const typing = !!s && typed.length < s.suggestion.draft.length;
+  const edited = useRef(false);
+
+  useEffect(() => {
+    if (!edited.current) setDraft(typed);
+  }, [typed]);
 
   const ask = async () => {
     setBusy(true);
-    setError("");
-    setDone("");
+    setS(null);
+    edited.current = false;
     try {
-      const r = await api.suggest(ticket.id);
-      setS(r);
-      setDraft(r.suggestion.draft);
+      const [r] = await Promise.all([api.suggest(ticket.id), new Promise((ok) => setTimeout(ok, 900))]);
+      setS(r as Suggestion);
     } catch (e) {
-      setError((e as Error).message);
+      toast((e as Error).message, "error");
     } finally {
       setBusy(false);
     }
@@ -128,54 +285,89 @@ function SuggestionCard({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEn
     const decision = d === "accepted" && draft !== s.suggestion.draft ? "edited" : d;
     try {
       await api.decide(s.interactionId, decision);
-      setDone(d === "accepted" ? "Suggerimento applicato: priorità e categoria aggiornate." : "Suggerimento scartato.");
       setS(null);
-      if (d === "accepted") onApplied();
+      if (d === "accepted") {
+        onApplied(await api.get(ticket.id));
+        toast("Suggerimento applicato: categoria e priorità aggiornate", "ai");
+      } else toast("Suggerimento scartato");
     } catch (e) {
-      setError((e as Error).message);
+      toast((e as Error).message, "error");
     }
   };
 
   return (
-    <section className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold">Assistente</h2>
-          <p className="text-xs text-slate-600">
-            {aiEnabled ? "Suggerimento generato dal modello configurato; i dati personali vengono mascherati." : "Nessun modello configurato: si usano regole locali."}
-          </p>
+    <section className="ai-border relative overflow-hidden rounded-2xl p-6 shadow-[0_20px_50px_-30px_rgb(61_90_254/0.6)]">
+      <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-volt-500/10 blur-3xl" />
+      <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-volt-500 to-[#7a5af8] text-white shadow-md">
+            <Bot size={20} />
+          </span>
+          <div>
+            <h2 className="font-bold">Assistente</h2>
+            <p className="text-xs text-slate-500">
+              {aiEnabled ? "Modello configurato, dati personali mascherati" : "Regole locali, nessun dato esce dall'installazione"}
+            </p>
+          </div>
         </div>
-        <Button variant="secondary" onClick={ask} disabled={busy}>
-          {busy ? "Analisi…" : s ? "Rigenera" : "Suggerisci"}
+        <Button variant="ai" onClick={ask} disabled={busy}>
+          <Wand2 size={16} className={busy ? "animate-spin" : ""} />
+          {busy ? "Analizzo…" : s ? "Rigenera" : "Suggerisci triage e risposta"}
         </Button>
       </div>
-      {error && <p className="mt-3 text-sm text-rose-800">{error}</p>}
-      {done && <p className="mt-3 text-sm text-emerald-800">{done}</p>}
+
+      {busy && (
+        <div className="relative mt-5 space-y-2">
+          <div className="ai-shimmer h-4 w-3/4 rounded-full" />
+          <div className="ai-shimmer h-4 w-1/2 rounded-full" />
+          <div className="ai-shimmer h-20 rounded-xl" />
+        </div>
+      )}
+
       {s && (
-        <div className="mt-4 space-y-3 text-sm">
-          {s.warning && <p className="rounded bg-amber-100 p-2 text-xs text-amber-900">{s.warning}</p>}
-          <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1">
-            <dt className="text-slate-500">Sintesi</dt>
-            <dd>{s.suggestion.summary}</dd>
-            <dt className="text-slate-500">Categoria</dt>
-            <dd>{s.suggestion.category}</dd>
-            <dt className="text-slate-500">Priorità</dt>
-            <dd>P{s.suggestion.priority}</dd>
-            <dt className="text-slate-500">Perché</dt>
-            <dd className="text-slate-700">{s.suggestion.why}</dd>
-          </dl>
-          <label className="block">
-            <span className="text-slate-500">Bozza di risposta (modificabile)</span>
-            <textarea rows={5} className={`${inputClass} mt-1`} value={draft} onChange={(e) => setDraft(e.target.value)} />
-          </label>
-          <p className="text-xs text-slate-500">
-            {s.meta.fallback ? "Regole locali" : `${s.meta.provider} · ${s.meta.model}`} · {s.meta.redactions} dati mascherati · {s.meta.latencyMs} ms
+        <div className="relative mt-5 space-y-4">
+          {s.warning && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">{s.warning}</p>}
+          <p className="animate-rise text-[15px] font-medium leading-relaxed">{s.suggestion.summary}</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {[
+              ["Categoria", s.suggestion.category],
+              ["Priorità", `P${s.suggestion.priority}`],
+              ["Tono", s.suggestion.sentiment < -0.2 ? "Teso" : s.suggestion.sentiment > 0.2 ? "Positivo" : "Neutro"],
+            ].map(([k, v], i) => (
+              <div key={k} className="animate-pop rounded-xl bg-volt-50 p-3" style={stagger(i + 1, 120)}>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-volt-600">{k}</p>
+                <p className="font-bold">{v}</p>
+              </div>
+            ))}
+          </div>
+          <p className="flex items-start gap-1.5 text-xs text-slate-500">
+            <Sparkles size={13} className="mt-0.5 shrink-0 text-volt-500" /> {s.suggestion.why}
           </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => decide("discarded")}>
-              Scarta
-            </Button>
-            <Button onClick={() => decide("accepted")}>Accetta</Button>
+          <label className="block">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Bozza di risposta</span>
+            <textarea
+              rows={5}
+              className={`${inputClass} mt-1.5 font-medium`}
+              value={draft}
+              onChange={(e) => {
+                edited.current = true;
+                setDraft(e.target.value);
+              }}
+            />
+          </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+              <ShieldCheck size={13} className="text-ok" />
+              {s.meta.fallback ? "Regole locali" : `${s.meta.provider} · ${s.meta.model}`} · {s.meta.redactions} dati mascherati · {s.meta.latencyMs} ms · registrato nel log AI
+            </p>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => decide("discarded")}>
+                <X size={15} /> Scarta
+              </Button>
+              <Button variant="ai" onClick={() => decide("accepted")} disabled={typing}>
+                <Check size={15} /> Applica
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -187,6 +379,7 @@ function SurveyForm({ ticket, onSubmit }: { ticket: Ticket; onSubmit: (s: { csat
   const [csat, setCsat] = useState<number | undefined>(ticket.survey?.csat);
   const [ces, setCes] = useState<number | undefined>(ticket.survey?.ces);
   const [comment, setComment] = useState(ticket.survey?.comment ?? "");
+  const [hover, setHover] = useState(0);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -194,58 +387,41 @@ function SurveyForm({ ticket, onSubmit }: { ticket: Ticket; onSubmit: (s: { csat
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3 border-t border-slate-100 pt-3 text-sm">
-      <Scale label="Quanto è soddisfatto?" max={5} value={csat} onChange={setCsat} low="Per nulla" high="Molto" />
-      <Scale label="Quanto è stato facile risolvere?" max={7} value={ces} onChange={setCes} low="Facile" high="Difficile" />
-      <textarea
-        rows={2}
-        placeholder="Commento (facoltativo)"
-        className={inputClass}
-        value={comment}
-        onChange={(e) => setComment(e.target.value)}
-      />
-      <Button type="submit" variant="secondary" disabled={csat === undefined && ces === undefined}>
+    <form onSubmit={submit} className="mt-4 space-y-4 border-t border-line pt-4 text-sm">
+      <fieldset>
+        <legend className="mb-1.5 font-semibold">Quanto è soddisfatto?</legend>
+        <div className="flex gap-1" onMouseLeave={() => setHover(0)}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button type="button" key={n} aria-label={`${n} su 5`} aria-pressed={csat === n} onMouseEnter={() => setHover(n)} onClick={() => setCsat(n)} className="transition hover:scale-110">
+              <Star size={26} className={(hover || csat || 0) >= n ? "fill-[#f79009] text-[#f79009]" : "text-slate-300"} />
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="mb-1.5 font-semibold">Quanto è stato facile?</legend>
+        <div className="flex gap-1">
+          {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+            <button
+              type="button"
+              key={n}
+              aria-pressed={ces === n}
+              onClick={() => setCes(n)}
+              className={`h-8 flex-1 rounded-lg text-xs font-bold transition ${ces === n ? "bg-ink-950 text-white" : "bg-canvas text-slate-600 hover:bg-slate-100"}`}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1 flex justify-between text-[11px] text-slate-500">
+          <span>Facilissimo</span>
+          <span>Molto difficile</span>
+        </div>
+      </fieldset>
+      <textarea rows={2} placeholder="Commento (facoltativo)" className={inputClass} value={comment} onChange={(e) => setComment(e.target.value)} />
+      <Button type="submit" variant="secondary" disabled={csat === undefined && ces === undefined} className="w-full">
         {ticket.survey ? "Aggiorna risposta" : "Invia risposta"}
       </Button>
     </form>
-  );
-}
-
-function Scale({
-  label,
-  max,
-  value,
-  onChange,
-  low,
-  high,
-}: {
-  label: string;
-  max: number;
-  value?: number;
-  onChange: (v: number) => void;
-  low: string;
-  high: string;
-}) {
-  return (
-    <fieldset>
-      <legend className="mb-1">{label}</legend>
-      <div className="flex gap-1">
-        {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
-          <button
-            type="button"
-            key={n}
-            aria-pressed={value === n}
-            onClick={() => onChange(n)}
-            className={`h-8 w-8 rounded-md text-sm ring-1 ring-inset ${value === n ? "bg-indigo-600 text-white ring-indigo-600" : "bg-white ring-slate-300 hover:bg-slate-50"}`}
-          >
-            {n}
-          </button>
-        ))}
-      </div>
-      <div className="mt-0.5 flex justify-between text-xs text-slate-500" style={{ width: `${max * 2.25}rem` }}>
-        <span>{low}</span>
-        <span>{high}</span>
-      </div>
-    </fieldset>
   );
 }

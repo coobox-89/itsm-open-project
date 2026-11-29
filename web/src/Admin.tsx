@@ -1,0 +1,644 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Bot, Building2, Clock, HeartHandshake, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users } from "lucide-react";
+import { api, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo } from "./api";
+import { useStore } from "./store";
+import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger } from "./ui";
+
+const tabs = [
+  { id: "generale", label: "Organizzazione", icon: Building2 },
+  { id: "sla", label: "Orari e SLA", icon: Clock },
+  { id: "xla", label: "Esperienza (XLA)", icon: HeartHandshake },
+  { id: "categorie", label: "Categorie", icon: Tags },
+  { id: "persone", label: "Persone e ruoli", icon: Users },
+  { id: "assistente", label: "Assistente AI", icon: Bot },
+  { id: "audit", label: "Registro attività", icon: ScrollText },
+];
+
+export function Admin({ tab = "generale" }: { tab?: string }) {
+  const { toast, refresh, refreshMeta } = useStore();
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.settings().then((s) => {
+      setSettings(s);
+      setSaved(JSON.stringify(s));
+    });
+  }, []);
+
+  const dirty = settings !== null && JSON.stringify(settings) !== saved;
+  const save = async () => {
+    if (!settings) return;
+    setBusy(true);
+    try {
+      const s = await api.saveSettings(settings);
+      setSettings(s);
+      setSaved(JSON.stringify(s));
+      toast("Configurazione salvata: SLA e XLA ricalcolati");
+      void refresh();
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const current = tabs.find((t) => t.id === tab) ?? tabs[0]!;
+  const usesSettings = ["generale", "sla", "xla", "assistente"].includes(current.id);
+
+  return (
+    <div className="space-y-5">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-ink-950 via-ink-900 to-[#1b1f5e] p-6 text-white">
+        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 animate-float rounded-full bg-volt-500/40 blur-3xl" />
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-volt-400">Console admin</p>
+        <h1 className="mt-1 text-2xl font-extrabold tracking-tight">Configura il service desk</h1>
+        <p className="mt-1 text-sm text-ink-300">Ogni modifica è tracciata nel registro attività e applicata subito a SLA, XLA e assistente.</p>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[15rem_1fr]">
+        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 lg:flex-col lg:overflow-visible">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = t.id === current.id;
+            return (
+              <a
+                key={t.id}
+                href={`#/admin/${t.id}`}
+                className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                  active ? "bg-white text-ink-950 shadow-[0_8px_24px_-14px_rgb(14_19_36/0.4)] ring-1 ring-line" : "text-slate-500 hover:bg-white/70 hover:text-ink-900"
+                }`}
+              >
+                <Icon size={17} className={active ? "text-volt-500" : ""} />
+                {t.label}
+              </a>
+            );
+          })}
+        </nav>
+
+        <div className="min-w-0 space-y-5">
+          {usesSettings && !settings && <div className="ai-shimmer h-72 rounded-2xl" />}
+          {settings && current.id === "generale" && <General s={settings} set={setSettings} />}
+          {settings && current.id === "sla" && <Hours s={settings} set={setSettings} />}
+          {settings && current.id === "xla" && <Experience s={settings} set={setSettings} />}
+          {settings && current.id === "assistente" && <Assistant s={settings} set={setSettings} />}
+          {current.id === "categorie" && <Categories />}
+          {current.id === "persone" && <People />}
+          {current.id === "audit" && <Audit />}
+
+          {usesSettings && settings && (
+            <div
+              className={`sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl bg-ink-950 px-4 py-3 text-white shadow-2xl transition duration-300 ${
+                dirty ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"
+              }`}
+            >
+              <p className="text-sm font-semibold">Hai modifiche non salvate</p>
+              <div className="flex gap-2">
+                <button className="rounded-xl px-3 py-2 text-sm font-semibold text-ink-300 hover:text-white" onClick={() => setSettings(JSON.parse(saved))}>
+                  Annulla
+                </button>
+                <Button onClick={save} disabled={busy}>
+                  {busy ? "Salvataggio…" : "Salva modifiche"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Edit = { s: Settings; set: (s: Settings) => void };
+
+function Section({ title, hint, children, i = 0 }: { title: string; hint?: string; children: ReactNode; i?: number }) {
+  return (
+    <Card className="animate-rise p-6" style={stagger(i, 70)}>
+      <h2 className="text-base font-bold">{title}</h2>
+      {hint && <p className="mt-0.5 text-sm text-slate-500">{hint}</p>}
+      <div className="mt-5">{children}</div>
+    </Card>
+  );
+}
+
+function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl p-3 transition hover:bg-canvas">
+      <span>
+        <span className="block text-sm font-semibold">{label}</span>
+        {hint && <span className="text-xs text-slate-500">{hint}</span>}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        onClick={() => onChange(!on)}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? "bg-gradient-to-r from-volt-500 to-[#7a5af8]" : "bg-slate-300"}`}
+      >
+        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-300 ${on ? "left-[22px]" : "left-0.5"}`} />
+      </button>
+    </label>
+  );
+}
+
+function General({ s, set }: Edit) {
+  const [sys, setSys] = useState<SystemInfo | null>(null);
+  useEffect(() => {
+    api.system().then(setSys).catch(() => undefined);
+  }, []);
+  return (
+    <>
+      <Section title="Organizzazione" hint="Il nome compare nella barra laterale e nelle comunicazioni ai richiedenti.">
+        <label className="block max-w-md text-sm font-semibold">
+          Nome
+          <input className={`${inputClass} mt-1.5`} value={s.organization} onChange={(e) => set({ ...s, organization: e.target.value })} />
+        </label>
+        {s.updatedAt && <p className="mt-3 text-xs text-slate-500">Ultima modifica: {formatDate(s.updatedAt)}</p>}
+      </Section>
+      <Section title="Installazione" i={1}>
+        <dl className="grid gap-3 sm:grid-cols-3">
+          {[
+            ["Versione", sys?.version ?? "…"],
+            ["Licenza", "AGPL-3.0"],
+            ["Dati", "PostgreSQL, isolamento per tenant (RLS)"],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-xl bg-canvas p-4">
+              <dt className="text-xs font-semibold text-slate-500">{k}</dt>
+              <dd className="mt-0.5 font-bold">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
+    </>
+  );
+}
+
+const days = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+const prios = [
+  { k: "p1", label: "P1 · Critica", color: "var(--color-breach)" },
+  { k: "p2", label: "P2 · Alta", color: "var(--color-flare-500)" },
+  { k: "p3", label: "P3 · Media", color: "var(--color-volt-500)" },
+  { k: "p4", label: "P4 · Bassa", color: "#8a92b2" },
+] as const;
+
+function Hours({ s, set }: Edit) {
+  const h = s.hours;
+  const toggleDay = (d: number) =>
+    set({ ...s, hours: { ...h, workdays: h.workdays.includes(d) ? h.workdays.filter((x) => x !== d) : [...h.workdays, d].sort() } });
+  const dayLen = (() => {
+    const [a, b] = [h.start, h.end].map((x) => {
+      const [hh, mm] = x.split(":").map(Number);
+      return (hh ?? 0) * 60 + (mm ?? 0);
+    });
+    return Math.max(1, (b ?? 0) - (a ?? 0));
+  })();
+  return (
+    <>
+      <Section title="Orario di servizio" hint="Gli SLA contano solo il tempo lavorativo.">
+        <div className="flex flex-wrap gap-2">
+          {days.map((d, i) => {
+            const on = h.workdays.includes(i + 1);
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => toggleDay(i + 1)}
+                className={`h-11 w-14 rounded-xl text-sm font-bold transition duration-200 ${on ? "scale-105 bg-ink-950 text-white shadow-md" : "bg-canvas text-slate-400 hover:text-ink-900"}`}
+              >
+                {d}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-5 grid max-w-xl gap-4 sm:grid-cols-3">
+          <label className="text-sm font-semibold">
+            Apertura
+            <input type="time" className={`${inputClass} mt-1.5`} value={h.start} onChange={(e) => set({ ...s, hours: { ...h, start: e.target.value } })} />
+          </label>
+          <label className="text-sm font-semibold">
+            Chiusura
+            <input type="time" className={`${inputClass} mt-1.5`} value={h.end} onChange={(e) => set({ ...s, hours: { ...h, end: e.target.value } })} />
+          </label>
+          <label className="text-sm font-semibold">
+            Fuso orario
+            <select className={`${inputClass} mt-1.5`} value={h.timezone} onChange={(e) => set({ ...s, hours: { ...h, timezone: e.target.value } })}>
+              {["Europe/Rome", "Europe/Zurich", "Europe/Paris", "Europe/Berlin", "Europe/London", "UTC"].map((z) => (
+                <option key={z}>{z}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="mt-3 max-w-xl">
+          <Toggle
+            on={h.nationalHolidays}
+            onChange={(v) => set({ ...s, hours: { ...h, nationalHolidays: v } })}
+            label="Escludi le festività nazionali italiane"
+            hint="Capodanno, Epifania, Pasquetta, 25 aprile, 1 maggio, 2 giugno, Ferragosto, Ognissanti, Immacolata, Natale, Santo Stefano"
+          />
+        </div>
+      </Section>
+      <Section title="Obiettivi di risoluzione" hint="Tempo lavorativo massimo per risolvere un ticket, per priorità." i={1}>
+        <div className="space-y-5">
+          {prios.map((p) => {
+            const v = s.sla[p.k];
+            return (
+              <div key={p.k}>
+                <div className="mb-2 flex items-baseline justify-between">
+                  <span className="text-sm font-bold" style={{ color: p.color }}>
+                    {p.label}
+                  </span>
+                  <span className="tabular text-sm font-extrabold">
+                    {formatMinutes(v)} <span className="font-semibold text-slate-400">· {(v / dayLen).toFixed(1)} giorni lavorativi</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={30}
+                  max={60 * 9 * 10}
+                  step={30}
+                  value={v}
+                  onChange={(e) => set({ ...s, sla: { ...s.sla, [p.k]: Number(e.target.value) } })}
+                  className="w-full"
+                  style={{ accentColor: p.color }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function Experience({ s, set }: Edit) {
+  const x = s.xla;
+  const total = x.csat + x.ces + x.sentiment || 1;
+  const weights = [
+    { k: "csat", label: "Soddisfazione (CSAT)", color: "#12b76a" },
+    { k: "ces", label: "Sforzo percepito (CES)", color: "#06aed4" },
+    { k: "sentiment", label: "Tono dei messaggi", color: "#7a5af8" },
+  ] as const;
+  return (
+    <>
+      <Section title="Composizione dell'indice" hint="Peso di ciascun segnale nell'indice 0-100 dell'esperienza.">
+        <div className="mb-5 flex h-4 overflow-hidden rounded-full">
+          {weights.map((w) => (
+            <div key={w.k} className="h-full transition-all duration-500" style={{ width: `${(x[w.k] / total) * 100}%`, background: w.color }} />
+          ))}
+        </div>
+        <div className="space-y-4">
+          {weights.map((w) => (
+            <div key={w.k}>
+              <div className="mb-1 flex justify-between text-sm">
+                <span className="font-semibold">{w.label}</span>
+                <span className="tabular font-extrabold">{Math.round((x[w.k] / total) * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={x[w.k]}
+                onChange={(e) => set({ ...s, xla: { ...x, [w.k]: Number(e.target.value) } })}
+                className="w-full"
+                style={{ accentColor: w.color }}
+              />
+            </div>
+          ))}
+        </div>
+      </Section>
+      <Section title="Soglie e penalità" i={1}>
+        <div className="relative mb-6 h-3 rounded-full" style={{ background: `linear-gradient(90deg, var(--color-breach) ${x.warning}%, var(--color-risk) ${x.warning}% ${x.good}%, var(--color-ok) ${x.good}%)` }} />
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(
+            [
+              ["warning", "Da migliorare da", 1, 99],
+              ["good", "Buona da", 1, 100],
+              ["reopenPenalty", "Penalità per riapertura (punti)", 0, 50],
+            ] as const
+          ).map(([k, label, min, max]) => (
+            <label key={k} className="text-sm font-semibold">
+              {label}
+              <input type="number" min={min} max={max} className={`${inputClass} mt-1.5`} value={x[k]} onChange={(e) => set({ ...s, xla: { ...x, [k]: Number(e.target.value) } })} />
+            </label>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function Assistant({ s, set }: Edit) {
+  const [sys, setSys] = useState<SystemInfo | null>(null);
+  useEffect(() => {
+    api.system().then(setSys).catch(() => undefined);
+  }, []);
+  const a = s.assistant;
+  const providers = ["openai", "anthropic", "mistral", "ollama", "openai-compatible"];
+  const names: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic", mistral: "Mistral", ollama: "Ollama (locale)", "openai-compatible": "Compatibile OpenAI", none: "Regole locali" };
+  return (
+    <>
+      <Section title="Comportamento" hint="Valgono per tutti gli agenti dell'organizzazione.">
+        <div className="max-w-2xl divide-y divide-line">
+          <Toggle on={a.enabled} onChange={(v) => set({ ...s, assistant: { ...a, enabled: v } })} label="Assistente attivo" hint="Suggerisce categoria, priorità e bozza di risposta." />
+          <Toggle on={a.redaction} onChange={(v) => set({ ...s, assistant: { ...a, redaction: v } })} label="Maschera i dati personali" hint="Email, telefoni, IBAN e codici fiscali non lasciano l'installazione." />
+          <Toggle on={a.humanReview} onChange={(v) => set({ ...s, assistant: { ...a, humanReview: v } })} label="Decisione sempre all'agente" hint="Nessun suggerimento viene applicato senza conferma (AI Act)." />
+          <Toggle on={a.suggestOnNew} onChange={(v) => set({ ...s, assistant: { ...a, suggestOnNew: v } })} label="Prepara il suggerimento all'apertura" hint="Il triage è pronto quando l'agente apre il ticket." />
+        </div>
+      </Section>
+      <Section title="Provider" hint="Si sceglie all'installazione; le chiavi restano nell'ambiente del server, mai nel database." i={1}>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[...providers, "none"].map((p) => {
+            const active = sys?.aiProvider === p;
+            return (
+              <div key={p} className={`rounded-xl p-4 transition ${active ? "bg-gradient-to-br from-volt-500 to-[#7a5af8] text-white shadow-lg" : "bg-canvas"}`}>
+                <p className="font-bold">{names[p]}</p>
+                <p className={`text-xs ${active ? "text-white/80" : "text-slate-500"}`}>{active ? `In uso · ${sys?.aiModel}` : "Disponibile"}</p>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-4 inline-flex items-center gap-1.5 text-xs text-slate-500">
+          <ShieldCheck size={14} className="text-ok" /> Ogni suggerimento è registrato con provider, modello, versione del prompt e decisione dell'agente.
+        </p>
+      </Section>
+    </>
+  );
+}
+
+const swatches = ["#3d5afe", "#7a5af8", "#ff2e7e", "#ff5b2e", "#f79009", "#12b76a", "#06aed4", "#f04438", "#8a92b2"];
+
+function Categories() {
+  const { categories, refreshMeta, toast } = useStore();
+  const [edit, setEdit] = useState<(Partial<Category> & { name: string }) | null>(null);
+
+  const save = async () => {
+    if (!edit) return;
+    try {
+      await api.saveCategory({ name: edit.name, description: edit.description ?? "", color: edit.color ?? "#3d5afe", active: edit.active ?? true }, edit.id);
+      toast(edit.id ? "Categoria aggiornata" : "Categoria creata");
+      setEdit(null);
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+  const remove = async (c: Category) => {
+    try {
+      await api.deleteCategory(c.id);
+      toast("Categoria eliminata");
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
+  return (
+    <Section title="Categorie" hint="Servono per smistare, assegnare e misurare i ticket.">
+      <div className="mb-4 flex justify-end">
+        <Button onClick={() => setEdit({ name: "", color: swatches[0], active: true })}>
+          <Plus size={16} /> Nuova categoria
+        </Button>
+      </div>
+      {edit && (
+        <div className="mb-5 animate-rise space-y-4 rounded-2xl bg-canvas p-4 ring-1 ring-line">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm font-semibold">
+              Nome
+              <input autoFocus className={`${inputClass} mt-1.5`} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+            </label>
+            <label className="text-sm font-semibold">
+              Descrizione
+              <input className={`${inputClass} mt-1.5`} value={edit.description ?? ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {swatches.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={c}
+                onClick={() => setEdit({ ...edit, color: c })}
+                className={`h-8 w-8 rounded-full transition ${edit.color === c ? "scale-110 ring-2 ring-ink-950 ring-offset-2" : "hover:scale-110"}`}
+                style={{ background: c }}
+              />
+            ))}
+            <div className="ml-auto flex gap-2">
+              <Button variant="ghost" onClick={() => setEdit(null)}>
+                Annulla
+              </Button>
+              <Button onClick={save}>Salva</Button>
+            </div>
+          </div>
+        </div>
+      )}
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {categories.map((c, i) => (
+          <li key={c.id} className={`animate-rise flex items-center gap-3 rounded-2xl p-4 ring-1 ring-line ${c.active ? "bg-white" : "bg-canvas opacity-60"}`} style={stagger(i, 40)}>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-extrabold text-white" style={{ background: c.color }}>
+              {c.name[0]}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-bold">{c.name}</p>
+              <p className="truncate text-xs text-slate-500">
+                {c.tickets} ticket{c.description ? ` · ${c.description}` : ""}
+              </p>
+            </div>
+            <button
+              className="rounded-lg px-2 py-1 text-[11px] font-bold text-slate-500 ring-1 ring-line hover:text-ink-900"
+              onClick={async () => {
+                try {
+                  await api.saveCategory({ ...c, active: !c.active }, c.id);
+                  void refreshMeta();
+                } catch (e) {
+                  toast((e as Error).message, "error");
+                }
+              }}
+            >
+              {c.active ? "Attiva" : "Spenta"}
+            </button>
+            <button className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900" aria-label="Modifica" onClick={() => setEdit(c)}>
+              <Pencil size={15} />
+            </button>
+            <button className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-breach" aria-label="Elimina" onClick={() => remove(c)}>
+              <Trash2 size={15} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+const roleLabel: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
+const roleTone: Record<Role, string> = {
+  admin: "bg-gradient-to-r from-volt-500 to-[#7a5af8] text-white",
+  agent: "bg-flare-50 text-flare-700",
+  requester: "bg-slate-100 text-slate-600",
+};
+
+function People() {
+  const { people, refreshMeta, toast } = useStore();
+  const [edit, setEdit] = useState<(Partial<Person> & { skillsText?: string }) | null>(null);
+
+  const save = async () => {
+    if (!edit) return;
+    try {
+      await api.savePerson(
+        {
+          name: edit.name ?? "",
+          email: edit.email ?? "",
+          role: edit.role ?? "agent",
+          team: edit.team ?? "",
+          skills: (edit.skillsText ?? edit.skills?.join(", ") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+          active: edit.active ?? true,
+        },
+        edit.id,
+      );
+      toast(edit.id ? "Persona aggiornata" : "Persona aggiunta");
+      setEdit(null);
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
+  return (
+    <Section title="Persone e ruoli" hint="Agenti e amministratori lavorano i ticket; i richiedenti li aprono dal portale.">
+      <div className="mb-4 flex justify-end">
+        <Button onClick={() => setEdit({ role: "agent", active: true })}>
+          <Plus size={16} /> Aggiungi persona
+        </Button>
+      </div>
+      {edit && (
+        <div className="mb-5 grid animate-rise gap-3 rounded-2xl bg-canvas p-4 ring-1 ring-line sm:grid-cols-2">
+          {(
+            [
+              ["name", "Nome e cognome"],
+              ["email", "Email"],
+              ["team", "Team"],
+            ] as const
+          ).map(([k, l]) => (
+            <label key={k} className="text-sm font-semibold">
+              {l}
+              <input className={`${inputClass} mt-1.5`} value={(edit[k] as string) ?? ""} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+            </label>
+          ))}
+          <label className="text-sm font-semibold">
+            Ruolo
+            <select className={`${inputClass} mt-1.5`} value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value as Role })}>
+              <option value="admin">Amministratore</option>
+              <option value="agent">Agente</option>
+              <option value="requester">Richiedente</option>
+            </select>
+          </label>
+          <label className="text-sm font-semibold sm:col-span-2">
+            Competenze (separate da virgola)
+            <input
+              className={`${inputClass} mt-1.5`}
+              value={edit.skillsText ?? edit.skills?.join(", ") ?? ""}
+              onChange={(e) => setEdit({ ...edit, skillsText: e.target.value })}
+            />
+          </label>
+          <div className="flex justify-end gap-2 sm:col-span-2">
+            <Button variant="ghost" onClick={() => setEdit(null)}>
+              Annulla
+            </Button>
+            <Button onClick={save}>Salva</Button>
+          </div>
+        </div>
+      )}
+      <div className="-mx-6 overflow-x-auto">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead>
+            <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <th className="px-6 py-2">Persona</th>
+              <th className="py-2">Ruolo</th>
+              <th className="py-2">Team e competenze</th>
+              <th className="py-2 text-right">Aperti</th>
+              <th className="px-6 py-2" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line/70">
+            {people.map((p, i) => (
+              <tr key={p.id} className={`animate-rise ${p.active ? "" : "opacity-50"}`} style={stagger(i, 40)}>
+                <td className="px-6 py-3">
+                  <div className="flex items-center gap-3">
+                    <Avatar name={p.name} size={34} />
+                    <div>
+                      <p className="font-bold">{p.name}</p>
+                      <p className="text-xs text-slate-500">{p.email}</p>
+                    </div>
+                  </div>
+                </td>
+                <td className="py-3">
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${roleTone[p.role]}`}>{roleLabel[p.role]}</span>
+                </td>
+                <td className="py-3">
+                  <p className="font-medium">{p.team || "–"}</p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {p.skills.map((s) => (
+                      <span key={s} className="rounded-md bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="tabular py-3 text-right font-bold">{p.role === "requester" ? "–" : p.open}</td>
+                <td className="px-6 py-3 text-right">
+                  <button className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900" aria-label="Modifica" onClick={() => setEdit(p)}>
+                    <Pencil size={15} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
+const actionLabel: Record<string, string> = {
+  "ticket.created": "ha aperto un ticket",
+  "ticket.updated": "ha aggiornato un ticket",
+  "ai.decision": "ha deciso su un suggerimento AI",
+  "xla.measured": "ha risposto al questionario",
+  "sla.breached": "ha rilevato uno SLA scaduto",
+  "settings.updated": "ha modificato la configurazione",
+  "category.saved": "ha salvato una categoria",
+  "category.deleted": "ha eliminato una categoria",
+  "person.saved": "ha salvato una persona",
+};
+
+function Audit() {
+  const [items, setItems] = useState<AuditEvent[] | null>(null);
+  useEffect(() => {
+    api.audit().then(setItems);
+  }, []);
+  return (
+    <Section title="Registro attività" hint="Append-only e concatenato con hash SHA-256: ogni voce dipende dalla precedente, quindi una modifica si nota.">
+      {!items ? (
+        <div className="ai-shimmer h-60 rounded-xl" />
+      ) : (
+        <ol className="space-y-1">
+          {items.map((e, i) => (
+            <li key={e.id} className="animate-rise flex items-start gap-3 rounded-xl p-2.5 hover:bg-canvas" style={stagger(Math.min(i, 15), 30)}>
+              <Avatar name={e.actor === "system" ? "Sistema" : e.actor === "requester" ? "Richiedente" : e.actor} size={30} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm">
+                  <span className="font-bold">{e.actor === "system" ? "Sistema" : e.actor === "requester" ? "Richiedente" : e.actor}</span>{" "}
+                  <span className="text-slate-600">{actionLabel[e.action] ?? e.action}</span>
+                </p>
+                <p className="truncate text-xs text-slate-500">
+                  {formatDate(e.at)} · <span className="font-mono">{e.hash.slice(0, 16)}…</span>
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Section>
+  );
+}

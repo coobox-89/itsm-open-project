@@ -15,12 +15,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
 // Options configure the HTTP server.
 type Options struct {
 	Tickets *ticket.Service
+	Admin   *admin.Service
+	// AIProvider and AIModel describe the configured provider, shown read-only in the console.
+	AIProvider, AIModel string
 	// DevTenantID enables the development login: every request runs as this
 	// tenant. Real authentication (OIDC) replaces it in the next slice.
 	DevTenantID string
@@ -52,6 +56,19 @@ func New(o Options) http.Handler {
 			r.Post("/tickets/{id}/suggestions", h.suggest)
 			r.Post("/tickets/{id}/survey", h.survey)
 			r.Post("/ai-interactions/{id}/decision", h.decide)
+			r.Get("/categories", h.listCategories)
+			r.Get("/people", h.listPeople)
+			r.Route("/admin", func(r chi.Router) {
+				r.Get("/settings", h.getSettings)
+				r.Put("/settings", h.putSettings)
+				r.Post("/categories", h.saveCategory)
+				r.Put("/categories/{id}", h.saveCategory)
+				r.Delete("/categories/{id}", h.deleteCategory)
+				r.Post("/people", h.savePerson)
+				r.Put("/people/{id}", h.savePerson)
+				r.Get("/audit", h.audit)
+				r.Get("/system", h.system)
+			})
 		})
 	})
 
@@ -103,12 +120,21 @@ func (h *handlers) tenant(next http.Handler) http.Handler {
 	})
 }
 
-func (h *handlers) session(w http.ResponseWriter, _ *http.Request) {
+func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
+	org := ""
+	assistant := true
+	if h.o.DevTenantID != "" && h.o.Admin != nil {
+		if s, err := h.o.Admin.Settings(r.Context(), h.o.DevTenantID); err == nil {
+			org, assistant = s.Organization, s.Assistant.Enabled
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated": h.o.DevTenantID != "",
-		"devMode":       h.o.DevTenantID != "",
-		"user":          map[string]string{"name": "Agente demo"},
-		"aiEnabled":     h.o.AIEnabled,
+		"authenticated":    h.o.DevTenantID != "",
+		"devMode":          h.o.DevTenantID != "",
+		"user":             map[string]string{"name": "Giulia Ferri", "role": "admin"},
+		"organization":     org,
+		"aiEnabled":        h.o.AIEnabled,
+		"assistantEnabled": assistant,
 	})
 }
 
@@ -161,6 +187,12 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) suggest(w http.ResponseWriter, r *http.Request) {
+	if h.o.Admin != nil {
+		if st, err := h.o.Admin.Settings(r.Context(), tenantFrom(r)); err == nil && !st.Assistant.Enabled {
+			writeError(w, http.StatusForbidden, "l'assistente è disattivato nella console di amministrazione")
+			return
+		}
+	}
 	res, err := h.o.Tickets.Suggest(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
 	if err != nil {
 		fail(w, r, err)
@@ -196,7 +228,7 @@ func (h *handlers) decide(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func actor(*http.Request) string { return "agente-demo" }
+func actor(*http.Request) string { return "Giulia Ferri" }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -210,10 +242,13 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ve ticket.ValidationError
+	var ae admin.ValidationError
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusUnprocessableEntity, ve.Msg)
-	case errors.Is(err, ticket.ErrNotFound):
+	case errors.As(err, &ae):
+		writeError(w, http.StatusUnprocessableEntity, ae.Msg)
+	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound):
 		writeError(w, http.StatusNotFound, "non trovato")
 	default:
 		slog.Error("request failed", "path", r.URL.Path, "request_id", middleware.GetReqID(r.Context()), "err", err)

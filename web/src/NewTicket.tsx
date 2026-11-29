@@ -1,61 +1,134 @@
 import { useState, type FormEvent } from "react";
-import { api, type Ticket } from "./api";
-import { Button, inputClass } from "./ui";
+import { AlertTriangle, PackagePlus, Sparkles } from "lucide-react";
+import { api } from "./api";
+import { go } from "./App";
+import { useStore } from "./store";
+import { Button, Card, inputClass } from "./ui";
 
-export function NewTicket({ onCreated, onCancel }: { onCreated: (t: Ticket) => void; onCancel: () => void }) {
-  const [form, setForm] = useState({ type: "incident", title: "", description: "", requester: "" });
+export function NewTicket() {
+  const { categories, people, setTicket, toast, refreshMeta } = useStore();
+  const [form, setForm] = useState({ type: "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError("");
     try {
-      onCreated(await api.create(form));
+      const t = await api.create({ ...form, category: form.category || undefined });
+      setTicket(t);
+      void refreshMeta();
+      toast(`${t.key} creato`);
+      go(`/ticket/${t.id}`);
     } catch (err) {
-      setError((err as Error).message);
+      toast((err as Error).message, "error");
       setBusy(false);
     }
   };
 
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
+    setForm({ ...form, [k]: k === "priority" ? Number(e.target.value) : e.target.value });
+
+  const types = [
+    { v: "incident", label: "Incidente", hint: "Qualcosa non funziona", icon: AlertTriangle, tone: "from-flare-500 to-[#ff2e7e]" },
+    { v: "request", label: "Richiesta", hint: "Mi serve qualcosa", icon: PackagePlus, tone: "from-volt-500 to-[#7a5af8]" },
+  ];
 
   return (
-    <form onSubmit={submit} className="mx-auto max-w-2xl space-y-4 rounded-lg bg-white p-6 ring-1 ring-slate-200">
-      <h1 className="text-xl font-semibold">Nuovo ticket</h1>
-      <fieldset className="flex gap-4 text-sm">
-        <legend className="mb-1 text-sm font-medium">Tipo</legend>
-        {[
-          ["incident", "Incidente (qualcosa non funziona)"],
-          ["request", "Richiesta (mi serve qualcosa)"],
-        ].map(([v, l]) => (
-          <label key={v} className="flex items-center gap-2">
-            <input type="radio" name="type" value={v} checked={form.type === v} onChange={set("type")} />
-            {l}
+    <form onSubmit={submit} className="mx-auto max-w-3xl space-y-5">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight">Nuovo ticket</h1>
+        <p className="text-sm text-slate-500">Lascia vuoti categoria e priorità: l'assistente te le suggerisce dopo.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {types.map((t) => {
+          const active = form.type === t.v;
+          const Icon = t.icon;
+          return (
+            <button
+              type="button"
+              key={t.v}
+              onClick={() => setForm({ ...form, type: t.v })}
+              className={`flex items-center gap-3 rounded-2xl p-4 text-left transition duration-300 ${
+                active ? "bg-white shadow-[0_18px_40px_-22px_rgb(14_19_36/0.45)] ring-2 ring-ink-950" : "bg-white/60 ring-1 ring-line hover:bg-white"
+              }`}
+            >
+              <span className={`grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br text-white transition ${t.tone} ${active ? "scale-110" : "opacity-60"}`}>
+                <Icon size={20} />
+              </span>
+              <span>
+                <span className="block font-bold">{t.label}</span>
+                <span className="text-xs text-slate-500">{t.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <Card className="space-y-4 p-6">
+        <label className="block text-sm font-semibold">
+          Titolo
+          <input required maxLength={300} placeholder="Es. La VPN non si connette" className={`${inputClass} mt-1.5`} value={form.title} onChange={set("title")} />
+        </label>
+        <label className="block text-sm font-semibold">
+          Descrizione
+          <textarea rows={5} placeholder="Cosa succede, da quando, chi è coinvolto…" className={`${inputClass} mt-1.5`} value={form.description} onChange={set("description")} />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-semibold">
+            Richiedente
+            <input list="requesters" className={`${inputClass} mt-1.5`} value={form.requester} onChange={set("requester")} />
+            <datalist id="requesters">
+              {people.map((p) => (
+                <option key={p.id} value={p.name} />
+              ))}
+            </datalist>
           </label>
-        ))}
-      </fieldset>
-      <label className="block text-sm font-medium">
-        Titolo
-        <input required maxLength={300} className={`${inputClass} mt-1`} value={form.title} onChange={set("title")} />
-      </label>
-      <label className="block text-sm font-medium">
-        Richiedente
-        <input className={`${inputClass} mt-1`} value={form.requester} onChange={set("requester")} />
-      </label>
-      <label className="block text-sm font-medium">
-        Descrizione
-        <textarea rows={6} className={`${inputClass} mt-1`} value={form.description} onChange={set("description")} />
-      </label>
-      {error && <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="secondary" onClick={onCancel}>
-          Annulla
-        </Button>
-        <Button type="submit" disabled={busy}>
-          {busy ? "Creazione…" : "Crea ticket"}
-        </Button>
+          <label className="block text-sm font-semibold">
+            Categoria
+            <select className={`${inputClass} mt-1.5`} value={form.category} onChange={set("category")}>
+              <option value="">Da definire</option>
+              {categories
+                .filter((c) => c.active)
+                .map((c) => (
+                  <option key={c.id}>{c.name}</option>
+                ))}
+            </select>
+          </label>
+          <label className="block text-sm font-semibold">
+            Priorità
+            <select className={`${inputClass} mt-1.5`} value={form.priority} onChange={set("priority")}>
+              <option value={1}>P1 · Critica</option>
+              <option value={2}>P2 · Alta</option>
+              <option value={3}>P3 · Media</option>
+              <option value={4}>P4 · Bassa</option>
+            </select>
+          </label>
+          <label className="block text-sm font-semibold">
+            Assegna a
+            <select className={`${inputClass} mt-1.5`} value={form.assignee} onChange={set("assignee")}>
+              <option value="">Nessuno per ora</option>
+              {people
+                .filter((p) => p.role !== "requester" && p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name} · {p.team}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </div>
+      </Card>
+      <div className="flex items-center justify-between gap-3">
+        <p className="hidden items-center gap-1.5 text-xs text-slate-500 sm:inline-flex">
+          <Sparkles size={14} className="text-volt-500" /> Lo SLA parte subito, sull'orario lavorativo configurato.
+        </p>
+        <div className="ml-auto flex gap-2">
+          <Button type="button" variant="secondary" onClick={() => go("/ticket")}>
+            Annulla
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Creazione…" : "Crea ticket"}
+          </Button>
+        </div>
       </div>
     </form>
   );
