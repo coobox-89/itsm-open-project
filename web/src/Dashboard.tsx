@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AlarmClock, ArrowRight, Flame, HeartHandshake, Inbox, Sparkles } from "lucide-react";
 import type { SLAState, Ticket } from "./api";
-import { go } from "./App";
+import { go } from "./nav";
 import { isOpen, useStore } from "./store";
 import { Avatar, Card, CountUp, PriorityPill, SLABar, slaColor, slaLabel, stagger, useMounted } from "./ui";
 
@@ -131,9 +131,10 @@ export function Dashboard() {
         <Card className="animate-rise p-5" style={stagger(6, 60)}>
           <h2 className="text-base font-bold">Carico per categoria</h2>
           <p className="mb-4 text-xs text-slate-500">Ticket aperti</p>
-          <ul className="space-y-3">
+          <ul className="space-y-1">
             {byCat.map((x) => (
               <li key={x.c.id}>
+                <a href={`#/ticket?f=q:${encodeURIComponent(x.c.name)}`} className="-mx-2 block rounded-xl p-2 transition hover:bg-canvas">
                 <div className="mb-1 flex justify-between text-sm">
                   <span className="font-medium">{x.c.name}</span>
                   <span className="tabular font-bold">{x.n}</span>
@@ -144,6 +145,7 @@ export function Dashboard() {
                     style={{ width: mounted ? `${(x.n / maxCat) * 100}%` : "0%", background: `linear-gradient(90deg, ${x.c.color}aa, ${x.c.color})` }}
                   />
                 </div>
+                </a>
               </li>
             ))}
             {byCat.length === 0 && <li className="text-sm text-slate-500">Nessun ticket aperto.</li>}
@@ -153,25 +155,26 @@ export function Dashboard() {
         <Card className="animate-rise p-5" style={stagger(7, 60)}>
           <h2 className="text-base font-bold">Squadra</h2>
           <p className="mb-4 text-xs text-slate-500">Ticket aperti assegnati</p>
-          <ul className="space-y-3">
+          <ul className="space-y-1">
             {agents.map((a) => (
-              <li key={a.id} className="flex items-center gap-3">
+              <li key={a.id}>
+                <a href={`#/ticket?f=q:${encodeURIComponent(a.name)}`} className="-mx-2 flex items-center gap-3 rounded-xl p-2 transition hover:bg-canvas">
                 <Avatar name={a.name} size={34} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex justify-between text-sm">
-                    <span className="truncate font-semibold">{a.name}</span>
+                  <div className="flex items-baseline justify-between gap-2 text-sm">
+                    <span className="truncate font-semibold">
+                      {a.name} <span className="text-xs font-normal text-slate-500">· {a.team}</span>
+                    </span>
                     <span className="tabular font-bold">{a.open}</span>
                   </div>
-                  <div className="mt-1 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-volt-400 to-[#7a5af8] transition-[width] duration-1000 ease-out"
-                        style={{ width: mounted ? `${(a.open / maxLoad) * 100}%` : "0%" }}
-                      />
-                    </div>
-                    <span className="w-24 truncate text-right text-[11px] text-slate-500">{a.team}</span>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-volt-400 to-[#7a5af8] transition-[width] duration-1000 ease-out"
+                      style={{ width: mounted ? `${(a.open / maxLoad) * 100}%` : "0%" }}
+                    />
                   </div>
                 </div>
+                </a>
               </li>
             ))}
           </ul>
@@ -257,7 +260,7 @@ function UrgentRow({ t, i }: { t: Ticket; i: number }) {
           <span className="h-10 w-1 shrink-0 rounded-full" style={{ background: slaColor[t.sla.state] }} />
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              <span className="font-mono font-semibold">{t.key}</span>
+              <span className="tabular font-semibold">{t.key}</span>
               <PriorityPill p={t.priority} />
               <span className="truncate">{t.category}</span>
             </div>

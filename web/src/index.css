@@ -3,16 +3,16 @@
 /* Identità visiva: barra laterale "ink" profonda, accento "flare" arancio-corallo
    per l'azione, "volt" blu elettrico per l'assistente, semantici per SLA/XLA. */
 @font-face {
-  font-family: "Jakarta";
+  font-family: "Inter";
   font-style: normal;
   font-display: swap;
-  font-weight: 200 800;
-  src: url("../node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
 }
 
 @theme {
-  --font-sans: "Jakarta", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-sans);
 
   --color-ink-950: #080b17;
   --color-ink-900: #0e1324;
@@ -78,7 +78,8 @@ body {
 
 body {
   @apply text-ink-900 antialiased;
-  font-feature-settings: "ss01", "cv11";
+  font-feature-settings: "cv11", "ss03";
+  letter-spacing: -0.006em;
 }
 
 .tabular {

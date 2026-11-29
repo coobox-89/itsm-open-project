@@ -1,25 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  BookOpen,
-  Boxes,
-  CheckCircle2,
-  FileSignature,
-  LayoutDashboard,
-  Menu,
-  Network,
-  Plus,
-  Search,
-  Settings2,
-  Sparkles,
-  Ticket as TicketIcon,
-  Truck,
-  X,
-  XCircle,
-  type LucideIcon,
-} from "lucide-react";
+import { CheckCircle2, LayoutDashboard, Menu, Plus, Search, Settings2, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
 import { Dashboard } from "./Dashboard";
+import { go } from "./nav";
 import { NewTicket } from "./NewTicket";
+import { SearchPalette } from "./Search";
 import { TicketDetail } from "./TicketDetail";
 import { TicketList } from "./TicketList";
 import { useStore } from "./store";
@@ -41,18 +26,10 @@ function viewFromHash(): View {
   return { name: "dashboard" };
 }
 
-export const go = (hash: string) => {
-  window.location.hash = hash;
-};
-
-const nav: { label: string; icon: LucideIcon; hash?: string; match?: View["name"][]; soon?: boolean }[] = [
+const nav: { label: string; icon: LucideIcon; hash: string; match: View["name"][] }[] = [
   { label: "Panoramica", icon: LayoutDashboard, hash: "/", match: ["dashboard"] },
-  { label: "Ticket", icon: TicketIcon, hash: "/ticket", match: ["tickets", "ticket", "new"] },
-  { label: "Knowledge base", icon: BookOpen, soon: true },
-  { label: "CMDB", icon: Network, soon: true },
-  { label: "Asset", icon: Boxes, soon: true },
-  { label: "Contratti", icon: FileSignature, soon: true },
-  { label: "Fornitori", icon: Truck, soon: true },
+  { label: "Ticket", icon: TicketIcon, hash: "/ticket", match: ["tickets", "ticket"] },
+  { label: "Nuovo ticket", icon: Plus, hash: "/nuovo", match: ["new"] },
 ];
 
 export function Logo({ size = 30 }: { size?: number }) {
@@ -74,6 +51,7 @@ export function Logo({ size = 30 }: { size?: number }) {
 export default function App() {
   const [view, setView] = useState<View>(viewFromHash);
   const [menu, setMenu] = useState(false);
+  const [search, setSearch] = useState(false);
   const { session, toasts, error } = useStore();
 
   useEffect(() => {
@@ -82,11 +60,22 @@ export default function App() {
       setMenu(false);
       window.scrollTo({ top: 0 });
     };
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]");
+      if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        setSearch(true);
+      }
+    };
     window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("hashchange", on);
+      window.removeEventListener("keydown", key);
+    };
   }, []);
 
-  const key = view.name + ("id" in view ? view.id : "") + ("tab" in view ? (view.tab ?? "") : "");
+  const key = window.location.hash;
 
   return (
     <div className="min-h-screen lg:pl-64">
@@ -109,21 +98,19 @@ export default function App() {
         <nav className="relative flex-1 space-y-0.5 px-3">
           <p className="px-3 pb-1 pt-3 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Lavoro</p>
           {nav.map((n) => {
-            const active = n.match?.includes(view.name);
+            const active = n.match.includes(view.name);
             const Icon = n.icon;
             return (
               <a
                 key={n.label}
-                href={n.hash ? `#${n.hash}` : undefined}
-                aria-disabled={n.soon}
+                href={`#${n.hash}`}
                 className={`group relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
-                  active ? "bg-white/10 text-white" : n.soon ? "cursor-default text-ink-400/60" : "hover:bg-white/5 hover:text-white"
+                  active ? "bg-white/10 text-white" : "hover:bg-white/5 hover:text-white"
                 }`}
               >
                 {active && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-gradient-to-b from-flare-500 to-[#ff2e7e]" />}
                 <Icon size={18} className={active ? "text-flare-400" : ""} />
                 {n.label}
-                {n.soon && <span className="ml-auto rounded-md bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-ink-400">presto</span>}
               </a>
             );
           })}
@@ -158,17 +145,15 @@ export default function App() {
           <button className="rounded-lg p-1.5 hover:bg-white lg:hidden" onClick={() => setMenu(true)} aria-label="Apri menu">
             <Menu size={20} />
           </button>
-          <label className="relative hidden max-w-md flex-1 sm:block">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              placeholder="Cerca ticket, persone, categorie…"
-              className="w-full rounded-xl border-0 bg-white py-2 pl-9 pr-14 text-sm ring-1 ring-line transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-volt-500"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") go(`/ticket?f=q:${encodeURIComponent((e.target as HTMLInputElement).value)}`);
-              }}
-            />
-            <kbd className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-canvas px-1.5 text-[10px] font-semibold text-slate-400">Invio</kbd>
-          </label>
+          <button
+            onClick={() => setSearch(true)}
+            className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm text-slate-400 ring-1 ring-line transition hover:ring-slate-300 sm:max-w-md sm:flex-1"
+            aria-label="Cerca"
+          >
+            <Search size={16} />
+            <span className="hidden sm:inline">Cerca ticket, persone, categorie…</span>
+            <kbd className="ml-auto hidden rounded-md border border-line bg-canvas px-1.5 text-[10px] font-semibold sm:inline">Ctrl K</kbd>
+          </button>
           <div className="ml-auto flex items-center gap-2">
             <span className="hidden items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-volt-600 ring-1 ring-line md:inline-flex">
               <Sparkles size={14} /> Assistente {session?.assistantEnabled === false ? "spento" : "attivo"}
@@ -190,6 +175,8 @@ export default function App() {
           {view.name === "admin" && <Admin tab={view.tab} />}
         </div>
       </main>
+
+      <SearchPalette open={search} onClose={() => setSearch(false)} />
 
       <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
         {toasts.map((t) => (

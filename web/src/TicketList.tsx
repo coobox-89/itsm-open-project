@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import type { Ticket } from "./api";
+import { matches } from "./Search";
 import { isOpen, useStore } from "./store";
 import { Avatar, Card, PriorityPill, SLABar, StatusPill, XLABadge, slaColor, stagger, timeAgo } from "./ui";
 
@@ -23,10 +24,8 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
 
   const color = useMemo(() => Object.fromEntries(categories.map((c) => [c.name, c.color])), [categories]);
   const f = filters.find((x) => x.id === filter) ?? filters[0]!;
-  const needle = q.trim().toLowerCase();
-  const items = (tickets ?? [])
-    .filter(f.test)
-    .filter((t) => !needle || [t.key, t.title, t.requester, t.assignee, t.category].some((v) => v.toLowerCase().includes(needle)));
+  const needle = q.trim();
+  const items = (tickets ?? []).filter(f.test).filter((t) => !needle || matches(needle, t.key, t.title, t.requester, t.assignee, t.category, t.description));
 
   return (
     <div className="space-y-5">
@@ -48,7 +47,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
 
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
         {filters.map((x) => {
-          const n = (tickets ?? []).filter(x.test).length;
+          const n = (tickets ?? []).filter(x.test).filter((t) => !needle || matches(needle, t.key, t.title, t.requester, t.assignee, t.category, t.description)).length;
           const active = x.id === filter;
           return (
             <button
@@ -82,7 +81,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
                   <span className="absolute inset-y-0 left-0 w-1 transition-all group-hover:w-1.5" style={{ background: slaColor[t.sla.state] }} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                      <span className="font-mono font-semibold text-slate-600">{t.key}</span>
+                      <span className="tabular font-semibold text-slate-600">{t.key}</span>
                       <PriorityPill p={t.priority} />
                       <StatusPill s={t.status} />
                       <span className="inline-flex items-center gap-1">
