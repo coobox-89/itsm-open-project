@@ -19,6 +19,7 @@ export interface Ticket {
   updatedAt: string;
   resolvedAt?: string;
   history: { status: Status; at: string }[];
+  comments?: Comment[];
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -29,6 +30,14 @@ export interface Ticket {
   };
   xla: { score: number | null; band: XLABand; measured: number };
   survey?: { csat?: number; ces?: number; comment: string };
+}
+
+export interface Comment {
+  id: string;
+  author: string;
+  kind: "reply" | "note";
+  body: string;
+  createdAt: string;
 }
 
 export interface Suggestion {
@@ -60,6 +69,7 @@ export interface Session {
   organization?: string;
   aiEnabled: boolean;
   assistantEnabled?: boolean;
+  suggestOnNew?: boolean;
 }
 
 export interface Category {
@@ -143,6 +153,7 @@ export const api = {
   suggest: (id: string) => call<Suggestion>("POST", `/tickets/${id}/suggestions`),
   decide: (interactionId: string, decision: "accepted" | "edited" | "discarded") =>
     call<void>("POST", `/ai-interactions/${interactionId}/decision`, { decision }),
+  comment: (id: string, c: { kind: "reply" | "note"; body: string }) => call<Ticket>("POST", `/tickets/${id}/comments`, c),
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) => call<Ticket>("POST", `/tickets/${id}/survey`, s),
 
   categories: () => call<Items<Category>>("GET", "/categories").then((r) => r.items),

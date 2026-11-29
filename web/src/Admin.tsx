@@ -342,9 +342,21 @@ function Assistant({ s, set }: Edit) {
       <Section title="Comportamento" hint="Valgono per tutti gli agenti dell'organizzazione.">
         <div className="max-w-2xl divide-y divide-line">
           <Toggle on={a.enabled} onChange={(v) => set({ ...s, assistant: { ...a, enabled: v } })} label="Assistente attivo" hint="Suggerisce categoria, priorità e bozza di risposta." />
-          <Toggle on={a.redaction} onChange={(v) => set({ ...s, assistant: { ...a, redaction: v } })} label="Maschera i dati personali" hint="Email, telefoni, IBAN e codici fiscali non lasciano l'installazione." />
-          <Toggle on={a.humanReview} onChange={(v) => set({ ...s, assistant: { ...a, humanReview: v } })} label="Decisione sempre all'agente" hint="Nessun suggerimento viene applicato senza conferma (AI Act)." />
-          <Toggle on={a.suggestOnNew} onChange={(v) => set({ ...s, assistant: { ...a, suggestOnNew: v } })} label="Prepara il suggerimento all'apertura" hint="Il triage è pronto quando l'agente apre il ticket." />
+          <Toggle on={a.suggestOnNew} onChange={(v) => set({ ...s, assistant: { ...a, suggestOnNew: v } })} label="Suggerisci in automatico sui ticket nuovi" hint="Quando un agente apre un ticket nuovo, il triage parte da solo." />
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {[
+            ["Dati personali sempre mascherati", "Email, telefoni, IBAN e codici fiscali vengono oscurati prima di ogni richiesta al modello."],
+            ["Decisione sempre all'agente", "Nessun suggerimento si applica senza conferma, come richiesto dall'AI Act."],
+          ].map(([t, d]) => (
+            <div key={t} className="flex gap-3 rounded-xl bg-emerald-50/70 p-3">
+              <ShieldCheck size={18} className="mt-0.5 shrink-0 text-ok" />
+              <div>
+                <p className="text-sm font-semibold">{t}</p>
+                <p className="text-xs text-slate-600">{d}</p>
+              </div>
+            </div>
+          ))}
         </div>
       </Section>
       <Section title="Provider" hint="Si sceglie all'installazione; le chiavi restano nell'ambiente del server, mai nel database." i={1}>
@@ -533,6 +545,9 @@ function People() {
               <option value="requester">Richiedente</option>
             </select>
           </label>
+          <div className="sm:col-span-2">
+            <Toggle on={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Account attivo" hint="Le persone disattivate non compaiono tra gli assegnatari." />
+          </div>
           <label className="text-sm font-semibold sm:col-span-2">
             Competenze (separate da virgola)
             <input
@@ -632,7 +647,7 @@ function Audit() {
                   <span className="text-slate-600">{actionLabel[e.action] ?? e.action}</span>
                 </p>
                 <p className="truncate text-xs text-slate-500">
-                  {formatDate(e.at)} · <span className="font-mono">{e.hash.slice(0, 16)}…</span>
+                  {formatDate(e.at)} · <span className="tabular">{e.hash.slice(0, 16)}…</span>
                 </p>
               </div>
             </li>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Check, Clock, ShieldCheck, Sparkles, Star, UserRound, Wand2, X } from "lucide-react";
+import { ArrowLeft, Bot, Clock, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserRound, Wand2, X } from "lucide-react";
 import { api, type Status, type Suggestion, type Ticket } from "./api";
-import { go } from "./App";
+import { go } from "./nav";
 import { useStore } from "./store";
 import {
   Avatar,
@@ -64,7 +64,7 @@ export function TicketDetail({ id }: { id: string }) {
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-mono font-bold text-slate-600">{t.key}</span>
+              <span className="tabular font-bold text-slate-600">{t.key}</span>
               <PriorityPill p={t.priority} />
               <StatusPill s={t.status} />
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold" style={{ background: `${catColor}18`, color: catColor }}>
@@ -105,24 +105,16 @@ export function TicketDetail({ id }: { id: string }) {
           </Card>
 
           {session?.assistantEnabled !== false && (
-            <Assistant ticket={t} aiEnabled={session?.aiEnabled ?? false} onApplied={(nt) => run(Promise.resolve(nt))} />
+            <Assistant
+              ticket={t}
+              aiEnabled={session?.aiEnabled ?? false}
+              auto={!!session?.suggestOnNew && t.status === "new"}
+              onApplied={(nt) => run(Promise.resolve(nt))}
+            />
           )}
 
-          <Card className="p-6">
-            <h2 className="mb-4 text-xs font-bold uppercase tracking-wider text-slate-400">Cronologia</h2>
-            <ol className="relative space-y-4 border-l-2 border-line pl-6">
-              {t.history.map((h, i) => (
-                <li key={i} className="animate-rise relative" style={stagger(i, 80)}>
-                  <span
-                    className="absolute -left-[33px] grid h-4 w-4 place-items-center rounded-full ring-4 ring-white"
-                    style={{ background: i === t.history.length - 1 ? "var(--color-flare-500)" : "#c4c9db" }}
-                  />
-                  <p className="text-sm font-semibold">{statusLabel[h.status]}</p>
-                  <p className="text-xs text-slate-500">{formatDate(h.at)}</p>
-                </li>
-              ))}
-            </ol>
-          </Card>
+          <Composer ticket={t} onSent={(nt) => run(Promise.resolve(nt))} />
+          <Activity ticket={t} />
         </div>
 
         <aside className="space-y-5">
@@ -253,7 +245,106 @@ function useTypewriter(text: string, speed = 12) {
   return out;
 }
 
-function Assistant({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled: boolean; onApplied: (t: Ticket) => void }) {
+function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => void }) {
+  const { toast } = useStore();
+  const [kind, setKind] = useState<"reply" | "note">("reply");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!body.trim()) return;
+    setBusy(true);
+    try {
+      onSent(await api.comment(ticket.id, { kind, body }));
+      setBody("");
+      toast(kind === "reply" ? "Risposta inviata al richiedente" : "Nota interna salvata");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="p-5">
+      <div className="mb-3 inline-flex rounded-xl bg-canvas p-1 text-xs font-bold">
+        {(
+          [
+            ["reply", "Risposta al richiedente", MessageSquare],
+            ["note", "Nota interna", Lock],
+          ] as const
+        ).map(([k, l, Icon]) => (
+          <button
+            key={k}
+            onClick={() => setKind(k)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${kind === k ? "bg-white text-ink-950 shadow-sm" : "text-slate-500 hover:text-ink-900"}`}
+          >
+            <Icon size={14} /> {l}
+          </button>
+        ))}
+      </div>
+      <textarea
+        rows={3}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
+        }}
+        placeholder={kind === "reply" ? `Scrivi a ${ticket.requester || "richiedente"}…` : "Visibile solo agli agenti…"}
+        className={`${inputClass} ${kind === "note" ? "bg-amber-50/60" : ""}`}
+        aria-label={kind === "reply" ? "Risposta" : "Nota interna"}
+      />
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <p className="text-[11px] text-slate-500">{kind === "reply" && ticket.status === "new" ? "La prima risposta mette il ticket in lavorazione." : "Ctrl + Invio per inviare"}</p>
+        <Button onClick={send} disabled={busy || !body.trim()}>
+          <Send size={15} /> {kind === "reply" ? "Invia risposta" : "Salva nota"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function Activity({ ticket }: { ticket: Ticket }) {
+  type Item = { at: string; kind: "status" | "reply" | "note"; title: string; body?: string; author?: string };
+  const items: Item[] = [
+    ...ticket.history.map<Item>((h, i) => ({ at: h.at, kind: "status", title: i === 0 ? "Ticket aperto" : `Stato: ${statusLabel[h.status]}` })),
+    ...(ticket.comments ?? []).map<Item>((c) => ({
+      at: c.createdAt,
+      kind: c.kind,
+      title: c.kind === "reply" ? "Risposta al richiedente" : "Nota interna",
+      body: c.body,
+      author: c.author,
+    })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  return (
+    <Card className="p-6">
+      <h2 className="mb-4 text-xs font-bold uppercase tracking-wider text-slate-400">Attività</h2>
+      <ol className="space-y-4">
+        {items.map((it, i) => (
+          <li key={i} className="animate-rise flex gap-3" style={stagger(Math.min(i, 10), 60)}>
+            {it.author ? (
+              <Avatar name={it.author} size={30} />
+            ) : (
+              <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-canvas">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: i === 0 ? "var(--color-flare-500)" : "#c4c9db" }} />
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-sm">
+                {it.author && <span className="font-semibold">{it.author} · </span>}
+                <span className={it.kind === "note" ? "font-semibold text-amber-700" : it.kind === "reply" ? "font-semibold text-volt-600" : "font-semibold"}>{it.title}</span>
+                <span className="text-xs text-slate-400"> · {formatDate(it.at)}</span>
+              </p>
+              {it.body && (
+                <p className={`mt-1.5 whitespace-pre-wrap rounded-xl p-3 text-sm leading-6 ${it.kind === "note" ? "bg-amber-50 text-amber-950" : "bg-canvas"}`}>{it.body}</p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+function Assistant({ ticket, aiEnabled, auto, onApplied }: { ticket: Ticket; aiEnabled: boolean; auto: boolean; onApplied: (t: Ticket) => void }) {
   const { toast } = useStore();
   const [s, setS] = useState<Suggestion | null>(null);
   const [draft, setDraft] = useState("");
@@ -265,6 +356,15 @@ function Assistant({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled
   useEffect(() => {
     if (!edited.current) setDraft(typed);
   }, [typed]);
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (auto && !started.current) {
+      started.current = true;
+      void ask();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto]);
 
   const ask = async () => {
     setBusy(true);
@@ -280,15 +380,20 @@ function Assistant({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled
     }
   };
 
-  const decide = async (d: "accepted" | "discarded") => {
+  const decide = async (d: "accepted" | "discarded", send = false) => {
     if (!s) return;
     const decision = d === "accepted" && draft !== s.suggestion.draft ? "edited" : d;
     try {
       await api.decide(s.interactionId, decision);
       setS(null);
       if (d === "accepted") {
-        onApplied(await api.get(ticket.id));
-        toast("Suggerimento applicato: categoria e priorità aggiornate", "ai");
+        if (send && draft.trim()) {
+          onApplied(await api.comment(ticket.id, { kind: "reply", body: draft }));
+          toast("Triage applicato e risposta inviata", "ai");
+        } else {
+          onApplied(await api.get(ticket.id));
+          toast("Suggerimento applicato: categoria e priorità aggiornate", "ai");
+        }
       } else toast("Suggerimento scartato");
     } catch (e) {
       toast((e as Error).message, "error");
@@ -360,12 +465,15 @@ function Assistant({ ticket, aiEnabled, onApplied }: { ticket: Ticket; aiEnabled
               <ShieldCheck size={13} className="text-ok" />
               {s.meta.fallback ? "Regole locali" : `${s.meta.provider} · ${s.meta.model}`} · {s.meta.redactions} dati mascherati · {s.meta.latencyMs} ms · registrato nel log AI
             </p>
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => decide("discarded")}>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" onClick={() => decide("discarded")}>
                 <X size={15} /> Scarta
               </Button>
-              <Button variant="ai" onClick={() => decide("accepted")} disabled={typing}>
-                <Check size={15} /> Applica
+              <Button variant="secondary" onClick={() => decide("accepted")} disabled={typing}>
+                Applica solo il triage
+              </Button>
+              <Button variant="ai" onClick={() => decide("accepted", true)} disabled={typing}>
+                <Send size={15} /> Applica e invia risposta
               </Button>
             </div>
           </div>

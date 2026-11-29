@@ -76,13 +76,16 @@ func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *adm
 		in    ticket.CreateInput
 		ago   int // business minutes since opening
 		steps []step
+		notes []string // first is the reply sent when work starts, then internal notes
 		csat  int
 		ces   int
 		note  string
 	}{
 		{in: ticket.CreateInput{Type: "incident", Title: "Gestionale fermo per tutta la sede di Bologna", Requester: "Federica Conti", Category: "Applicazioni", Priority: 1, Assignee: "Omar Haddad",
 			Description: "Da circa tre ore nessuno della sede di Bologna riesce ad accedere al gestionale: compare un errore di timeout. Gli ordini sono fermi, è urgente."},
-			ago: 205, steps: []step{{10, "in_progress"}}},
+			ago: 205, steps: []step{{10, "in_progress"}}, notes: []string{
+				"Buongiorno Federica, abbiamo preso in carico la segnalazione con priorità massima. Vi aggiorniamo entro 30 minuti.",
+				"Il pool di connessioni del database del gestionale è saturo dopo il rilascio di ieri sera. Valuto il rollback con il fornitore."}},
 		{in: ticket.CreateInput{Type: "incident", Title: "La VPN non si connette da stamattina", Requester: "Anna Rossi",
 			Description: "Buongiorno, da stamattina io e due colleghi non riusciamo a collegarci alla VPN: errore di autenticazione. Ieri sera abbiamo cambiato la password. Potete aiutarci? Urgente, grazie."},
 			ago: 55},
@@ -94,13 +97,16 @@ func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *adm
 			ago: 25},
 		{in: ticket.CreateInput{Type: "incident", Title: "La stampante del secondo piano stampa pagine bianche", Requester: "Luigi Neri", Category: "Stampanti", Priority: 2, Assignee: "Luca Bassi",
 			Description: "Dopo aver cambiato il toner la stampante esce solo bianca."},
-			ago: 545, steps: []step{{40, "in_progress"}}},
+			ago: 545, steps: []step{{40, "in_progress"}}, notes: []string{
+				"Buongiorno, passo in giornata a controllare la stampante.",
+				"Toner compatibile non riconosciuto: ordinato l'originale, arriva domani."}},
 		{in: ticket.CreateInput{Type: "incident", Title: "Wi-Fi molto lento in sala riunioni", Requester: "Elena Ricci", Category: "Rete e VPN", Assignee: "Marta Colombo",
 			Description: "In sala riunioni grande il Wi-Fi è lentissimo, le videochiamate si bloccano. Nelle altre stanze va bene."},
 			ago: 1390, steps: []step{{60, "in_progress"}}},
 		{in: ticket.CreateInput{Type: "incident", Title: "Outlook chiede la password di continuo", Requester: "Giulia Bianchi", Category: "Email e collaborazione", Assignee: "Irene Vitale",
 			Description: "Da lunedì Outlook mi chiede la password ogni mezz'ora. Ho già riavviato il PC."},
-			ago: 720, steps: []step{{20, "in_progress"}, {600, "pending"}}},
+			ago: 720, steps: []step{{20, "in_progress"}, {600, "pending"}}, notes: []string{
+				"Buongiorno Giulia, può dirci se il problema si presenta anche da webmail? Restiamo in attesa per procedere."}},
 		{in: ticket.CreateInput{Type: "request", Title: "Nuovo laptop per assunzione del 2 dicembre", Requester: "Marco Verdi", Category: "Postazioni di lavoro", Priority: 4, Assignee: "Luca Bassi",
 			Description: "Vorrei richiedere un portatile per la nuova collega che inizia il 2 dicembre, con Office e accesso al gestionale."},
 			ago: 900, steps: []step{{90, "in_progress"}}},
@@ -132,6 +138,18 @@ func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *adm
 		for _, st := range s.steps {
 			status := st.status
 			if _, err := at(st.after).Update(ctx, DemoTenantID, s.in.Assignee, t.ID, ticket.UpdateInput{Status: &status}); err != nil {
+				return err
+			}
+		}
+		for i, n := range s.notes {
+			kind, after := "reply", 12
+			if i > 0 {
+				kind, after = "note", 25+i*20
+			}
+			if len(s.steps) > 0 {
+				after += s.steps[0].after
+			}
+			if _, err := at(after).AddComment(ctx, DemoTenantID, s.in.Assignee, t.ID, ticket.CommentInput{Kind: kind, Body: n}); err != nil {
 				return err
 			}
 		}

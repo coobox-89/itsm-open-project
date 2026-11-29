@@ -55,6 +55,7 @@ func New(o Options) http.Handler {
 			r.Patch("/tickets/{id}", h.updateTicket)
 			r.Post("/tickets/{id}/suggestions", h.suggest)
 			r.Post("/tickets/{id}/survey", h.survey)
+			r.Post("/tickets/{id}/comments", h.comment)
 			r.Post("/ai-interactions/{id}/decision", h.decide)
 			r.Get("/categories", h.listCategories)
 			r.Get("/people", h.listPeople)
@@ -122,10 +123,10 @@ func (h *handlers) tenant(next http.Handler) http.Handler {
 
 func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 	org := ""
-	assistant := true
+	assistant, autoSuggest := true, false
 	if h.o.DevTenantID != "" && h.o.Admin != nil {
 		if s, err := h.o.Admin.Settings(r.Context(), h.o.DevTenantID); err == nil {
-			org, assistant = s.Organization, s.Assistant.Enabled
+			org, assistant, autoSuggest = s.Organization, s.Assistant.Enabled, s.Assistant.SuggestOnNew
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -135,6 +136,7 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 		"organization":     org,
 		"aiEnabled":        h.o.AIEnabled,
 		"assistantEnabled": assistant,
+		"suggestOnNew":     autoSuggest,
 	})
 }
 
@@ -212,6 +214,19 @@ func (h *handlers) survey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+func (h *handlers) comment(w http.ResponseWriter, r *http.Request) {
+	var in ticket.CommentInput
+	if !decode(w, r, &in) {
+		return
+	}
+	t, err := h.o.Tickets.AddComment(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
 }
 
 func (h *handlers) decide(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { AlertTriangle, PackagePlus, Sparkles } from "lucide-react";
 import { api } from "./api";
-import { go } from "./App";
+import { go } from "./nav";
 import { useStore } from "./store";
 import { Button, Card, inputClass } from "./ui";
 

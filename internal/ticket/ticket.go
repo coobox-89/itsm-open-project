@@ -49,6 +49,7 @@ type Ticket struct {
 	XLA         xla.Result    `json:"xla"`
 	Survey      *Survey       `json:"survey,omitempty"`
 	History     []StatusEvent `json:"history"`
+	Comments    []Comment     `json:"comments,omitempty"`
 
 	sentiment *float64
 }
@@ -234,9 +235,11 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) 
 			return err
 		}
 		list := []Ticket{t}
-		err = s.loadDetails(ctx, tx, list)
+		if err := s.loadDetails(ctx, tx, list); err != nil {
+			return err
+		}
 		t = list[0]
-		return err
+		return loadComments(ctx, tx, &t)
 	})
 	if err != nil {
 		return Ticket{}, err
