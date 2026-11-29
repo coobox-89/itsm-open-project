@@ -32,6 +32,38 @@ function ProviderIcon({ id }: { id: string }) {
   );
 }
 
+// Honeycomb cells that light up one after another behind the mascot.
+const CELLS = [
+  [-30, 18, "#b9a8ff"], [8, 6, "#ffb020"], [46, 18, "#b9a8ff"], [84, 6, "#ff7a1a"], [-30, 62, "#ff7a1a"],
+  [84, 50, "#b9a8ff"], [122, 62, "#b9a8ff"], [-68, 40, "#b9a8ff"], [8, 94, "#b9a8ff"], [122, 18, "#ffb020"],
+  [-68, 84, "#ff7a1a"], [46, 106, "#ffb020"], [84, 94, "#b9a8ff"],
+] as const;
+
+function HexGlow() {
+  const r = 24, h = (p: number, q: number) =>
+    Array.from({ length: 6 }, (_, k) => {
+      const a = (Math.PI / 3) * k + Math.PI / 6;
+      return `${(p + r * Math.cos(a)).toFixed(1)},${(q + r * Math.sin(a)).toFixed(1)}`;
+    }).join(" ");
+  return (
+    <svg className="pointer-events-none absolute -inset-[30%] h-[160%] w-[160%]" viewBox="-110 -20 270 160" aria-hidden>
+      {CELLS.map(([x, y, c], i) => (
+        <polygon
+          key={i}
+          className="hex-cell"
+          points={h(x, y)}
+          fill={c}
+          fillOpacity="0.07"
+          stroke={c}
+          strokeOpacity="0.7"
+          strokeWidth="1.2"
+          style={{ animationDelay: `${(i * 0.47) % 6}s`, filter: `drop-shadow(0 0 4px ${c})` }}
+        />
+      ))}
+    </svg>
+  );
+}
+
 const demoIcon: Record<Role, ReactNode> = {
   admin: <ShieldCheck size={16} />,
   agent: <Headset size={16} />,
@@ -95,22 +127,25 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
 
       <div className="relative mx-auto grid min-h-screen max-w-7xl items-center gap-6 px-4 py-8 sm:px-8 lg:grid-cols-[1.25fr_minmax(0,27rem)] lg:gap-10">
         {/* Hero */}
-        <section className="relative">
-          <div className="flex items-center gap-3">
-            <Logo size={40} />
-            <span className="text-xl font-extrabold tracking-[0.32em]">ALVEO</span>
+        <section className="relative lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-4">
+          <div className="relative z-10">
+            <div className="flex items-center gap-3">
+              <Logo size={40} />
+              <span className="text-xl font-extrabold tracking-[0.32em]">ALVEO</span>
+            </div>
+            <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl">
+              Il service desk che{" "}
+              <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">punge i problemi</span>.
+            </h1>
+            <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
+              Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.
+            </p>
           </div>
-          <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl lg:text-6xl">
-            Il service desk che{" "}
-            <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">punge i problemi</span>.
-          </h1>
-          <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
-            Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.
-          </p>
-          <div ref={beeRef} className="relative mx-auto mt-2 aspect-[47/54] w-[min(78vw,22rem)] sm:w-[min(60vw,26rem)] lg:-mt-6 lg:ml-[12%] lg:w-[min(40vw,30rem)]">
-            <div className="absolute inset-[18%] rounded-full bg-[#ff9a1f]/30 blur-3xl" aria-hidden />
+          <div ref={beeRef} className="relative mx-auto mt-4 aspect-[48/73] w-[min(56vw,17rem)] sm:w-[min(44vw,20rem)] lg:mt-0 lg:w-full lg:max-w-[22rem]">
+            <HexGlow />
+            <div className="absolute inset-[20%] rounded-full bg-[#7a5af8]/35 blur-3xl" aria-hidden />
             <div className="bee-aim relative h-full w-full" style={{ ["--aim" as string]: `${aim}deg` }}>
-              <Bee className="h-full w-full drop-shadow-[0_30px_40px_rgba(0,0,0,0.45)]" />
+              <Bee className="h-full w-full" />
             </div>
           </div>
         </section>

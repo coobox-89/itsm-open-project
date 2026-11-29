@@ -107,85 +107,134 @@ body {
   border: 1.5px solid transparent;
 }
 
-/* Pagina di accesso: mascotte, sciame e sfondo. */
+/* Pagina di accesso: mascotte, sciame e sfondo ad alveare.
+   Le animazioni dell'ape condividono un ciclo di 4,2 s: la luce viola scende
+   lungo l'addome, il pungiglione si ritira e scatta, poi il bagliore. */
 .login-bg {
   background:
-    radial-gradient(60rem 40rem at 28% 58%, rgb(255 140 40 / 0.26), transparent 60%),
-    radial-gradient(42rem 32rem at 12% 18%, rgb(122 90 248 / 0.32), transparent 65%),
-    radial-gradient(50rem 36rem at 88% 12%, rgb(61 90 254 / 0.34), transparent 60%),
-    radial-gradient(46rem 36rem at 80% 95%, rgb(255 46 126 / 0.28), transparent 60%),
-    linear-gradient(160deg, #0b0f22 0%, #080b17 55%, #120a1f 100%);
+    radial-gradient(48rem 34rem at 18% 92%, rgb(255 122 26 / 0.42), transparent 62%),
+    radial-gradient(40rem 30rem at 30% 45%, rgb(122 90 248 / 0.38), transparent 65%),
+    radial-gradient(52rem 40rem at 92% 8%, rgb(61 90 254 / 0.5), transparent 60%),
+    radial-gradient(40rem 30rem at 85% 95%, rgb(255 46 126 / 0.22), transparent 60%),
+    linear-gradient(150deg, #0a1250 0%, #0b0f3a 45%, #1a0f4a 75%, #2a0f3f 100%);
 }
 .login-aurora {
   background:
-    radial-gradient(30rem 22rem at 30% 40%, rgb(255 91 46 / 0.28), transparent 70%),
-    radial-gradient(26rem 20rem at 62% 70%, rgb(255 46 126 / 0.22), transparent 70%);
+    radial-gradient(30rem 22rem at 30% 40%, rgb(122 90 248 / 0.3), transparent 70%),
+    radial-gradient(26rem 20rem at 20% 80%, rgb(255 122 26 / 0.22), transparent 70%);
   animation: aurora 18s ease-in-out infinite alternate;
 }
 .login-comb {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 56 16.2v32.4L28 64.8 0 48.6V16.2Z M28 64.8V97' fill='none' stroke='%23ffffff' stroke-opacity='0.07' stroke-width='1'/%3E%3C/svg%3E");
-  mask-image: radial-gradient(60% 60% at 30% 50%, #000 0%, transparent 75%);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 56 16.2v32.4L28 64.8 0 48.6V16.2Z M28 64.8V97' fill='none' stroke='%23b9a8ff' stroke-opacity='0.16' stroke-width='1.2'/%3E%3C/svg%3E");
+  mask-image: radial-gradient(70% 75% at 30% 55%, #000 0%, transparent 78%);
+}
+.hex-cell {
+  opacity: 0;
+  animation: hex-pulse 6s ease-in-out infinite;
 }
 .glass {
-  background: linear-gradient(160deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.04));
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.04));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 40px 80px -30px rgb(0 0 0 / 0.6);
   backdrop-filter: blur(22px) saturate(140%);
-}
-.bee-body {
-  animation: bee-hover 3.6s ease-in-out infinite;
-  transform-origin: 320px 300px;
 }
 .bee-aim {
   transform: rotate(var(--aim, 0deg));
   transition: transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
   transform-origin: 50% 50%;
 }
+.bee-body {
+  animation: bee-hover 3.2s ease-in-out infinite;
+}
+.bee-lunge {
+  transform-origin: 280px 360px;
+  animation: bee-lunge 4.2s cubic-bezier(0.3, 0, 0.2, 1) infinite;
+}
 .bee-wing {
-  animation: bee-flap 0.1s linear infinite alternate;
+  animation: bee-flap 0.09s linear infinite alternate;
 }
 .bee-wing-back {
-  animation-duration: 0.085s;
+  animation-duration: 0.075s;
 }
 .bee-antennae {
-  animation: bee-antennae 2.8s ease-in-out infinite;
+  animation: bee-antennae 2.6s ease-in-out infinite;
 }
-.bee-sweep {
-  stroke-dasharray: 18 140;
-  stroke-dashoffset: 18;
-  animation: bee-sweep 3.6s cubic-bezier(0.55, 0, 0.35, 1) infinite;
+.bee-punch {
+  transform-origin: 230px 340px;
+  animation: bee-punch 4.2s cubic-bezier(0.3, 0, 0.2, 1) infinite;
+}
+.bee-sting {
+  animation: bee-sting 4.2s cubic-bezier(0.3, 0, 0.2, 1) infinite;
+}
+.bee-band {
+  animation: bee-band 4.2s cubic-bezier(0.5, 0, 0.6, 1) infinite;
 }
 .bee-glint {
   transform: scale(0);
-  animation: bee-glint 3.6s ease-out infinite;
+  animation: bee-glint 4.2s ease-out infinite;
+}
+.bee-swoosh {
+  animation: bee-swoosh 2.4s ease-in-out infinite alternate;
+  transform-origin: 160px 640px;
+}
+.bee-swoosh-2 {
+  animation-delay: -1.2s;
 }
 @keyframes aurora {
   from { transform: translate(-4%, -2%) scale(1); }
   to { transform: translate(5%, 3%) scale(1.12); }
 }
+@keyframes hex-pulse {
+  0%, 100% { opacity: 0; }
+  45% { opacity: 1; }
+}
 @keyframes bee-hover {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  50% { transform: translate(6px, -12px) rotate(-1.5deg); }
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(4px, -10px); }
+}
+@keyframes bee-lunge {
+  0%, 30% { transform: none; }
+  44%, 49% { transform: translate(-8px, -12px) rotate(-2.5deg); }
+  54% { transform: translate(10px, 14px) rotate(1.5deg); }
+  62% { transform: translate(6px, 8px) rotate(0.8deg); }
+  82%, 100% { transform: none; }
+}
+@keyframes bee-punch {
+  0%, 30% { transform: none; }
+  44%, 49% { transform: translate(6px, 4px) scale(0.96); }
+  54% { transform: translate(-10px, -6px) scale(1.07); }
+  82%, 100% { transform: none; }
+}
+@keyframes bee-sting {
+  0%, 30% { transform: none; }
+  42%, 49% { transform: translate(-3px, -34px); }
+  53% { transform: translate(3px, 22px); }
+  60% { transform: translate(2px, 14px); }
+  80%, 100% { transform: none; }
+}
+@keyframes bee-band {
+  0%, 6% { transform: translateY(0); opacity: 0; }
+  10% { opacity: 1; }
+  50% { transform: translateY(440px); opacity: 1; }
+  56%, 100% { transform: translateY(440px); opacity: 0; }
 }
 @keyframes bee-flap {
-  from { transform: rotate(4deg) scaleY(1); }
-  to { transform: rotate(-12deg) scaleY(0.82); }
+  from { transform: rotate(5deg) scaleY(1); }
+  to { transform: rotate(-12deg) scaleY(0.84); }
 }
 @keyframes bee-antennae {
   0%, 100% { transform: rotate(0deg); }
-  40% { transform: rotate(-4deg); }
-  60% { transform: rotate(3deg); }
-}
-@keyframes bee-sweep {
-  0%, 12% { stroke-dashoffset: 18; opacity: 0; }
-  18% { opacity: 1; }
-  62% { stroke-dashoffset: -100; opacity: 1; }
-  66%, 100% { stroke-dashoffset: -100; opacity: 0; }
+  40% { transform: rotate(-5deg); }
+  60% { transform: rotate(4deg); }
 }
 @keyframes bee-glint {
-  0%, 56% { transform: scale(0) rotate(0deg); opacity: 0; }
-  62% { transform: scale(1.25) rotate(20deg); opacity: 1; }
-  72% { transform: scale(0.8) rotate(45deg); opacity: 0.9; }
-  90%, 100% { transform: scale(0) rotate(90deg); opacity: 0; }
+  0%, 50% { transform: scale(0) rotate(0deg); opacity: 0; }
+  55% { transform: scale(1.35) rotate(25deg); opacity: 1; }
+  64% { transform: scale(0.85) rotate(45deg); opacity: 0.95; }
+  80%, 100% { transform: scale(0) rotate(90deg); opacity: 0; }
+}
+@keyframes bee-swoosh {
+  from { opacity: 0.55; transform: scale(0.97) rotate(-1deg); }
+  to { opacity: 0.95; transform: scale(1.03) rotate(1deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {

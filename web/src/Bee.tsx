@@ -1,264 +1,213 @@
 import { useEffect, useRef } from "react";
 
-/* The Alveo mascot: a bee in attack pose, abdomen curled under the body so
-   the sting points forward. The abdomen is generated along a Bézier "spine",
-   which also carries the light that runs from the tail to the sting tip. */
+/* The Alveo mascot: a determined cartoon bee charging forward, fist first,
+   with the sting ready. Every animated part is its own group so the motion
+   (hover, wing beat, sting retract and strike, the violet mesh light running
+   to the tip and the glint) can be timed on one shared 4.2 s cycle in CSS. */
 
-type Pt = [number, number];
-const P0: Pt = [270, 300];
-const P1: Pt = [168, 352];
-const P2: Pt = [200, 478];
-const P3: Pt = [318, 494];
-
-function bez(t: number): Pt {
-  const u = 1 - t;
-  const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-  return [a * P0[0] + b * P1[0] + c * P2[0] + d * P3[0], a * P0[1] + b * P1[1] + c * P2[1] + d * P3[1]];
-}
-
-function tangent(t: number): Pt {
-  const u = 1 - t;
-  const x = 3 * u * u * (P1[0] - P0[0]) + 6 * u * t * (P2[0] - P1[0]) + 3 * t * t * (P3[0] - P2[0]);
-  const y = 3 * u * u * (P1[1] - P0[1]) + 6 * u * t * (P2[1] - P1[1]) + 3 * t * t * (P3[1] - P2[1]);
-  const l = Math.hypot(x, y) || 1;
-  return [x / l, y / l];
-}
-
-// Half-width of the abdomen: full near the waist, tapering to the sting.
-function width(t: number) {
-  const swell = 0.66 + 0.34 * Math.sin((Math.min(1, t / 0.32) * Math.PI) / 2);
-  return 6 + 50 * Math.pow(1 - t, 0.62) * swell;
-}
-
-function side(t: number, s: 1 | -1): Pt {
-  const p = bez(t), [dx, dy] = tangent(t), w = width(t);
-  return [p[0] - dy * w * s, p[1] + dx * w * s];
-}
-
-const f = (p: Pt) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
-
-// Control point that bows a cross-section towards the tip, so stripes read as rings.
-function bow(t: number): Pt {
-  const p = bez(t), d = tangent(t), w = width(t) * 0.42;
-  return [p[0] + d[0] * w, p[1] + d[1] * w];
-}
-
-function band(a: number, b: number, steps = 28) {
-  const fwd: Pt[] = [], back: Pt[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = a + ((b - a) * i) / steps;
-    fwd.push(side(t, 1));
-    back.push(side(t, -1));
+// Honeycomb mesh used by the violet light on the abdomen.
+const MESH = (() => {
+  const r = 11, w = Math.sqrt(3) * r, out: string[] = [];
+  for (let row = 0; row < 26; row++) {
+    for (let col = 0; col < 12; col++) {
+      const cx = 150 + col * w + (row % 2 ? w / 2 : 0), cy = 330 + row * r * 1.5;
+      const pts = Array.from({ length: 6 }, (_, k) => {
+        const a = (Math.PI / 3) * k + Math.PI / 6;
+        return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
+      });
+      out.push(`M${pts.join("L")}Z`);
+    }
   }
-  back.reverse();
-  return `M${fwd.map(f).join("L")}Q${f(bow(b))} ${f(back[0])}L${back.slice(1).map(f).join("L")}Q${f(bow(a))} ${f(fwd[0])}Z`;
-}
-
-function line(fn: (t: number) => Pt, a: number, b: number, steps = 40) {
-  const pts: Pt[] = [];
-  for (let i = 0; i <= steps; i++) pts.push(fn(a + ((b - a) * i) / steps));
-  return `M${pts.map(f).join("L")}`;
-}
-
-const ABDOMEN = band(0, 1, 60);
-// Specular highlight on the outer curve of the abdomen.
-const SHEEN = line((t) => {
-  const p = bez(t), [dx, dy] = tangent(t), w = width(t) * 0.5;
-  return [p[0] - dy * w, p[1] + dx * w];
-}, 0.08, 0.8);
-const STRIPES = [
-  [0.16, 0.29],
-  [0.4, 0.52],
-  [0.63, 0.73],
-  [0.82, 0.9],
-].map(([a, b]) => band(a, b));
-
-const tip = bez(1);
-const dir = tangent(1);
-const nrm: Pt = [-dir[1], dir[0]];
-const STING_TIP: Pt = [tip[0] + dir[0] * 74, tip[1] + dir[1] * 74];
-const STING = `M${f([tip[0] + nrm[0] * 7, tip[1] + nrm[1] * 7])}Q${f([tip[0] + dir[0] * 40 + nrm[0] * 3, tip[1] + dir[1] * 40 + nrm[1] * 3])} ${f(STING_TIP)}Q${f([
-  tip[0] + dir[0] * 40 - nrm[0] * 3,
-  tip[1] + dir[1] * 40 - nrm[1] * 3,
-])} ${f([tip[0] - nrm[0] * 7, tip[1] - nrm[1] * 7])}Z`;
-
-// The light path: along the spine, then on to the very tip of the sting.
-const SPINE = (() => {
-  const pts: Pt[] = [];
-  for (let i = 0; i <= 40; i++) pts.push(bez(0.04 + (0.96 * i) / 40));
-  pts.push(STING_TIP);
-  return `M${pts.map(f).join("L")}`;
+  return out.join("");
 })();
 
-// Fuzz around the thorax, from a fixed seed so it never changes between renders.
-const FUZZ = (() => {
-  let s = 11;
-  const r = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-  const out: { x1: number; y1: number; x2: number; y2: number; o: number }[] = [];
-  for (let i = 0; i < 70; i++) {
-    const a = (i / 70) * Math.PI * 2 + r() * 0.08;
-    const rx = 74, ry = 64, rot = (-14 * Math.PI) / 180;
-    const ex = Math.cos(a) * rx, ey = Math.sin(a) * ry;
-    const x = 318 + ex * Math.cos(rot) - ey * Math.sin(rot);
-    const y = 262 + ex * Math.sin(rot) + ey * Math.cos(rot);
-    const len = 5 + r() * 9;
-    const ox = Math.cos(a + rot), oy = Math.sin(a + rot);
-    out.push({ x1: x - ox * 3, y1: y - oy * 3, x2: x + ox * len, y2: y + oy * len, o: 0.35 + r() * 0.5 });
-  }
-  return out;
-})();
-
-export const BEE_STING_TIP = STING_TIP;
+const ABDOMEN = "M196,372 C176,430 196,512 250,588 C262,604 276,604 286,588 C334,512 346,430 318,368 C290,342 222,342 196,372Z";
+const STING = "M254,582 L268,668 L284,582Z";
 
 export function Bee({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="80 40 470 540" className={className} role="img" aria-label="La mascotte di Alveo: un'ape pronta a pungere">
+    <svg viewBox="40 0 480 730" className={className} overflow="visible" role="img" aria-label="La mascotte di Alveo: un'ape decisa che carica con il pugno avanti, pronta a pungere">
       <defs>
-        <radialGradient id="b-thorax" cx="0.42" cy="0.3" r="0.78">
-          <stop offset="0" stopColor="#ffe08a" />
-          <stop offset="0.38" stopColor="#ffb020" />
-          <stop offset="0.75" stopColor="#f2711c" />
-          <stop offset="1" stopColor="#7c2d12" />
+        <linearGradient id="a-face" x1="0.2" y1="0" x2="0.8" y2="1">
+          <stop offset="0" stopColor="#ffe066" />
+          <stop offset="0.55" stopColor="#ffc22e" />
+          <stop offset="1" stopColor="#ff8f1f" />
+        </linearGradient>
+        <linearGradient id="a-orange" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffd03a" />
+          <stop offset="1" stopColor="#ff7a1a" />
+        </linearGradient>
+        <radialGradient id="a-navy" cx="0.35" cy="0.3" r="0.85">
+          <stop offset="0" stopColor="#3a3f8f" />
+          <stop offset="0.55" stopColor="#1e2160" />
+          <stop offset="1" stopColor="#0d0f33" />
         </radialGradient>
-        <linearGradient id="b-abdomen" x1="0.1" y1="0" x2="0.8" y2="1">
-          <stop offset="0" stopColor="#ffc53d" />
-          <stop offset="0.5" stopColor="#ff9a1f" />
-          <stop offset="1" stopColor="#d9480f" />
-        </linearGradient>
-        <linearGradient id="b-stripe" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#1b2140" />
-          <stop offset="1" stopColor="#080b17" />
-        </linearGradient>
-        <linearGradient id="b-rim" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#7a5af8" />
-          <stop offset="0.5" stopColor="#ff2e7e" />
-          <stop offset="1" stopColor="#3d5afe" />
-        </linearGradient>
-        <radialGradient id="b-head" cx="0.4" cy="0.3" r="0.8">
-          <stop offset="0" stopColor="#3a4170" />
-          <stop offset="0.6" stopColor="#151a33" />
-          <stop offset="1" stopColor="#05070f" />
+        <radialGradient id="a-iris" cx="0.4" cy="0.35" r="0.7">
+          <stop offset="0" stopColor="#9fc2ff" />
+          <stop offset="0.6" stopColor="#3d5afe" />
+          <stop offset="1" stopColor="#1b237a" />
         </radialGradient>
-        <radialGradient id="b-eye" cx="0.35" cy="0.3" r="0.9">
-          <stop offset="0" stopColor="#9fb0ff" />
-          <stop offset="0.35" stopColor="#3d5afe" />
-          <stop offset="0.75" stopColor="#1a1f4d" />
-          <stop offset="1" stopColor="#07091a" />
-        </radialGradient>
-        <linearGradient id="b-wing" x1="1" y1="1" x2="0" y2="0">
-          <stop offset="0" stopColor="#ffffff" stopOpacity="0.55" />
-          <stop offset="0.45" stopColor="#9fb0ff" stopOpacity="0.28" />
-          <stop offset="1" stopColor="#ff2e7e" stopOpacity="0.16" />
+        <linearGradient id="a-wing" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#e9e4ff" stopOpacity="0.95" />
+          <stop offset="0.6" stopColor="#a99bff" stopOpacity="0.6" />
+          <stop offset="1" stopColor="#7a5af8" stopOpacity="0.35" />
         </linearGradient>
-        <linearGradient id="b-sting" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#1b2140" />
-          <stop offset="0.7" stopColor="#4b5590" />
-          <stop offset="1" stopColor="#e6ebff" />
+        <linearGradient id="a-sting" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ff9a1f" />
+          <stop offset="0.6" stopColor="#ffd36b" />
+          <stop offset="1" stopColor="#fffbe8" />
         </linearGradient>
-        <linearGradient id="b-sweep" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#fff7d6" stopOpacity="0" />
-          <stop offset="0.5" stopColor="#ffffff" />
-          <stop offset="1" stopColor="#fff7d6" stopOpacity="0" />
+        <linearGradient id="a-swoosh" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stopColor="#ff7a1a" stopOpacity="0" />
+          <stop offset="0.35" stopColor="#ff8a1f" />
+          <stop offset="0.7" stopColor="#ff2e7e" stopOpacity="0.8" />
+          <stop offset="1" stopColor="#7a5af8" stopOpacity="0" />
         </linearGradient>
-        <radialGradient id="b-glint" cx="0.5" cy="0.5" r="0.5">
+        <linearGradient id="a-band" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0.5" stopColor="#fff" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id="a-glint" cx="0.5" cy="0.5" r="0.5">
           <stop offset="0" stopColor="#ffffff" />
-          <stop offset="0.25" stopColor="#fff1c2" stopOpacity="0.9" />
-          <stop offset="1" stopColor="#ff2e7e" stopOpacity="0" />
+          <stop offset="0.3" stopColor="#e4d8ff" stopOpacity="0.95" />
+          <stop offset="0.65" stopColor="#8b5cf6" stopOpacity="0.45" />
+          <stop offset="1" stopColor="#7a5af8" stopOpacity="0" />
         </radialGradient>
-        <clipPath id="b-tail">
+        <clipPath id="a-abd">
+          <path d={ABDOMEN} />
+        </clipPath>
+        <clipPath id="a-tail">
           <path d={ABDOMEN} />
           <path d={STING} />
         </clipPath>
-        <filter id="b-soft" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="5" />
-        </filter>
-        <filter id="b-glow" x="-100%" y="-100%" width="300%" height="300%">
-          <feGaussianBlur stdDeviation="3" result="b" />
+        {/* The light: a soft band that travels from the waist to the tip. */}
+        <mask id="a-sweep" maskUnits="userSpaceOnUse" x="100" y="300" width="300" height="420">
+          <rect className="bee-band" x="100" y="220" width="300" height="150" fill="url(#a-band)" />
+        </mask>
+        <filter id="a-glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="4" result="b" />
           <feMerge>
             <feMergeNode in="b" />
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
+        <filter id="a-blur" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="8" />
+        </filter>
+        <filter id="a-shadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="6" stdDeviation="6" floodColor="#05061a" floodOpacity="0.45" />
+        </filter>
       </defs>
 
-      <g className="bee-body">
-        {/* Hind wings (behind the body) */}
-        <g className="bee-wing bee-wing-back" style={{ transformOrigin: "298px 214px" }}>
-          <path d="M296,214 C250,168 176,160 150,196 C134,222 214,246 296,214Z" fill="url(#b-wing)" stroke="#dfe5ff" strokeOpacity="0.45" strokeWidth="1.5" />
+      {/* Speed swoosh behind the bee */}
+      <path className="bee-swoosh" d="M44,640 C52,500 140,380 300,322 C200,392 128,500 112,640Z" fill="url(#a-swoosh)" opacity="0.9" />
+      <path className="bee-swoosh bee-swoosh-2" d="M110,676 C118,560 180,456 290,400 C214,468 170,560 162,676Z" fill="#7a5af8" opacity="0.5" />
+
+      <g className="bee-lunge">
+        <g className="bee-body">
+        <g filter="url(#a-shadow)">
+          {/* Wings */}
+          <g className="bee-wing" style={{ transformOrigin: "250px 250px" }}>
+            <ellipse cx="200" cy="140" rx="62" ry="118" transform="rotate(-32 200 140)" fill="url(#a-wing)" stroke="#ffffff" strokeOpacity="0.8" strokeWidth="3" />
+            <path d="M232,236 C214,182 196,120 168,64" fill="none" stroke="#ffffff" strokeOpacity="0.5" strokeWidth="2.5" strokeLinecap="round" />
+          </g>
+          <g className="bee-wing bee-wing-back" style={{ transformOrigin: "240px 270px" }}>
+            <ellipse cx="150" cy="222" rx="48" ry="92" transform="rotate(-62 150 222)" fill="url(#a-wing)" stroke="#ffffff" strokeOpacity="0.7" strokeWidth="3" />
+            <path d="M226,262 C190,246 140,222 92,196" fill="none" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="2.5" strokeLinecap="round" />
+          </g>
+
+          {/* Sting: drawn under the abdomen so it can withdraw into it */}
+          <g className="bee-sting">
+            <path d={STING} fill="url(#a-sting)" stroke="#ff8a1f" strokeWidth="2" strokeLinejoin="round" />
+            <path d="M266,600 L268,650" stroke="#fff" strokeOpacity="0.85" strokeWidth="3" strokeLinecap="round" />
+          </g>
+
+          {/* Abdomen with stripes */}
+          <path d={ABDOMEN} fill="url(#a-orange)" />
+          <g clipPath="url(#a-abd)" fill="url(#a-navy)">
+            <path d="M150,392 Q260,430 370,388 L370,426 Q260,470 150,430Z" />
+            <path d="M150,462 Q260,500 370,458 L370,494 Q260,538 150,498Z" />
+            <path d="M150,530 Q260,566 370,526 L370,556 Q260,598 150,562Z" />
+            <ellipse cx="226" cy="440" rx="14" ry="70" fill="#fff" opacity="0.22" transform="rotate(-12 226 440)" />
+          </g>
+          <path d={ABDOMEN} fill="none" stroke="#0d0f33" strokeWidth="5" strokeLinejoin="round" />
+
+          {/* Violet mesh light running to the tip */}
+          <g clipPath="url(#a-tail)">
+            <g mask="url(#a-sweep)">
+              <rect x="100" y="300" width="300" height="400" fill="#8b5cf6" opacity="0.5" />
+              <path d={MESH} fill="none" stroke="#e4dcff" strokeWidth="2.6" filter="url(#a-glow)" />
+            </g>
+          </g>
+
+          {/* Thorax */}
+          <ellipse cx="258" cy="334" rx="88" ry="70" transform="rotate(-18 258 334)" fill="url(#a-navy)" stroke="#0d0f33" strokeWidth="5" />
+          <path d="M184,312 C220,286 290,270 334,282 L338,302 C294,294 228,306 192,334Z" fill="url(#a-orange)" />
+
+          {/* Back arm and fist */}
+          <path d="M318,350 C350,366 384,372 404,364" fill="none" stroke="#1e2160" strokeWidth="22" strokeLinecap="round" />
+          <g transform="translate(418 358) rotate(-10)">
+            <rect x="-30" y="-27" width="60" height="54" rx="22" fill="url(#a-navy)" stroke="#0d0f33" strokeWidth="4" />
+            <path d="M-10,-24 V2 M6,-24 V2 M20,-20 V2" stroke="#5a60c0" strokeOpacity="0.8" strokeWidth="3" strokeLinecap="round" />
+          </g>
+
+          {/* Antennae */}
+          <g className="bee-antennae" style={{ transformOrigin: "336px 120px" }} fill="none" stroke="#1e2160" strokeWidth="9" strokeLinecap="round">
+            <path d="M300,116 C288,76 262,48 234,44" />
+            <path d="M372,112 C386,74 410,50 440,52" />
+            <circle cx="230" cy="44" r="15" fill="url(#a-orange)" stroke="#0d0f33" strokeWidth="4" />
+            <circle cx="444" cy="52" r="15" fill="url(#a-orange)" stroke="#0d0f33" strokeWidth="4" />
+          </g>
+
+          {/* Head */}
+          <circle cx="334" cy="214" r="110" fill="url(#a-navy)" stroke="#0d0f33" strokeWidth="5" />
+          <path d="M248,170 C280,120 380,112 428,158" fill="none" stroke="url(#a-orange)" strokeWidth="18" strokeLinecap="round" />
+          <ellipse cx="350" cy="244" rx="90" ry="76" fill="url(#a-face)" />
+          <ellipse cx="318" cy="198" rx="40" ry="14" fill="#fff" opacity="0.35" transform="rotate(-12 318 198)" />
+
+          {/* Eyes, under angry brows */}
+          <g className="bee-eyes">
+            <ellipse cx="306" cy="236" rx="30" ry="33" fill="#fff" stroke="#0d0f33" strokeWidth="5" />
+            <ellipse cx="392" cy="232" rx="28" ry="31" fill="#fff" stroke="#0d0f33" strokeWidth="5" />
+            <circle cx="316" cy="244" r="17" fill="url(#a-iris)" />
+            <circle cx="398" cy="240" r="16" fill="url(#a-iris)" />
+            <circle cx="318" cy="246" r="8" fill="#0d0f33" />
+            <circle cx="400" cy="242" r="7.5" fill="#0d0f33" />
+            <circle cx="311" cy="238" r="4.5" fill="#fff" />
+            <circle cx="393" cy="234" r="4" fill="#fff" />
+          </g>
+          <path d="M266,196 L344,226 L340,246 L262,214Z" fill="#0d0f33" />
+          <path d="M360,226 L432,192 L438,210 L364,246Z" fill="#0d0f33" />
+
+          {/* Determined grin */}
+          <path d="M314,284 Q356,306 404,276 Q402,306 362,314 Q326,314 314,284Z" fill="#1a1440" />
+          <path d="M318,286 Q356,304 400,280 L398,290 Q358,310 322,296Z" fill="#fff" />
+          <path d="M404,276 Q410,272 414,266" fill="none" stroke="#0d0f33" strokeWidth="4" strokeLinecap="round" />
+
+          {/* Front arm and fist, punching towards the viewer */}
+          <g className="bee-punch">
+            <path d="M226,348 C200,330 186,312 180,294" fill="none" stroke="#1e2160" strokeWidth="26" strokeLinecap="round" />
+            <ellipse cx="186" cy="308" rx="34" ry="12" fill="url(#a-orange)" transform="rotate(-50 186 308)" />
+            <g transform="translate(166 262) rotate(-18)">
+              <rect x="-50" y="-46" width="100" height="92" rx="36" fill="url(#a-navy)" stroke="#0d0f33" strokeWidth="5" />
+              <path d="M-26,-40 V6 M-2,-42 V6 M22,-38 V6" stroke="#6a70d8" strokeOpacity="0.7" strokeWidth="4" strokeLinecap="round" />
+              <path d="M-44,10 C-20,24 20,24 44,8" fill="none" stroke="#0d0f33" strokeWidth="4" strokeLinecap="round" />
+              <ellipse cx="-14" cy="-26" rx="20" ry="9" fill="#fff" opacity="0.25" />
+            </g>
+          </g>
         </g>
 
-        {/* Legs */}
-        <g fill="none" stroke="#0b0f22" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M338,312 L368,352 L410,366" strokeWidth="7" />
-          <path d="M410,366 L432,372" strokeWidth="4" />
-          <path d="M306,322 L304,372 L338,402" strokeWidth="7" />
-          <path d="M338,402 L352,416" strokeWidth="4" />
-          <path d="M276,314 L240,350 L246,398" strokeWidth="6" />
+          {/* White and violet glint on the tip, moving with the sting */}
+        <g className="bee-sting">
+          <g transform="translate(268 668)">
+            <g className="bee-glint">
+              <circle r="64" fill="url(#a-glint)" />
+              <path d="M0,-52 C2,-8 8,-2 52,0 C8,2 2,8 0,52 C-2,8 -8,2 -52,0 C-8,-2 -2,-8 0,-52Z" fill="#fff" filter="url(#a-glow)" />
+              <path d="M0,-24 C1,-4 4,-1 24,0 C4,1 1,4 0,24 C-1,4 -4,1 -24,0 C-4,-1 -1,-4 0,-24Z" fill="#ddd0ff" transform="rotate(45)" />
+            </g>
+          </g>
         </g>
-
-        {/* Abdomen, curled forward */}
-        <path d={ABDOMEN} fill="url(#b-abdomen)" />
-        {STRIPES.map((d, i) => (
-          <path key={i} d={d} fill="url(#b-stripe)" />
-        ))}
-        <g clipPath="url(#b-tail)">
-          <path d={ABDOMEN} fill="none" stroke="#2a0a00" strokeOpacity="0.5" strokeWidth="34" filter="url(#b-soft)" />
-          <path d={SHEEN} fill="none" stroke="#fff3c4" strokeOpacity="0.45" strokeWidth="9" strokeLinecap="round" filter="url(#b-soft)" />
-        </g>
-        <path d={ABDOMEN} fill="none" stroke="url(#b-rim)" strokeWidth="5" strokeOpacity="0.85" clipPath="url(#b-tail)" />
-        <path d={STING} fill="url(#b-sting)" />
-
-        {/* Light running from the tail to the sting */}
-        <g clipPath="url(#b-tail)">
-          <path d={SPINE} className="bee-sweep" pathLength={100} fill="none" stroke="#fff6d8" strokeWidth="60" strokeLinecap="round" filter="url(#b-soft)" opacity="0.75" />
-          <path d={SPINE} className="bee-sweep" pathLength={100} fill="none" stroke="#ffffff" strokeWidth="10" strokeLinecap="round" filter="url(#b-soft)" />
-        </g>
-
-        {/* Thorax with fuzz */}
-        <g stroke="#ffc94d" strokeLinecap="round" strokeWidth="2.2">
-          {FUZZ.map((h, i) => (
-            <line key={i} x1={h.x1} y1={h.y1} x2={h.x2} y2={h.y2} strokeOpacity={h.o} />
-          ))}
-        </g>
-        <ellipse cx="318" cy="262" rx="74" ry="64" transform="rotate(-14 318 262)" fill="url(#b-thorax)" />
-        <path d="M262,236 C292,214 344,208 372,226" fill="none" stroke="#1b2140" strokeOpacity="0.55" strokeWidth="9" strokeLinecap="round" />
-        <ellipse cx="300" cy="234" rx="26" ry="12" transform="rotate(-20 300 234)" fill="#fff6d8" opacity="0.35" />
-
-        {/* Head */}
-        <circle cx="408" cy="222" r="47" fill="url(#b-head)" />
-        <circle cx="408" cy="222" r="47" fill="none" stroke="url(#b-rim)" strokeWidth="3" strokeOpacity="0.7" />
-        <ellipse cx="424" cy="210" rx="22" ry="31" transform="rotate(-18 424 210)" fill="url(#b-eye)" />
-        <ellipse cx="431" cy="196" rx="6.5" ry="4.5" transform="rotate(-30 431 196)" fill="#fff" opacity="0.9" />
-        <circle cx="418" cy="224" r="2.4" fill="#fff" opacity="0.55" />
-        <path d="M440,252 C452,258 456,268 448,276" fill="none" stroke="#05070f" strokeWidth="5" strokeLinecap="round" />
-
-        {/* Antennae */}
-        <g className="bee-antennae" style={{ transformOrigin: "412px 182px" }} fill="none" stroke="#0b0f22" strokeLinecap="round" strokeWidth="4.5">
-          <path d="M422,182 C432,146 458,120 492,118" />
-          <path d="M404,180 C406,142 424,112 452,100" />
-          <circle cx="494" cy="118" r="6" fill="#0b0f22" />
-          <circle cx="454" cy="99" r="6" fill="#0b0f22" />
-        </g>
-
-        {/* Fore wings (in front) */}
-        <g className="bee-wing" style={{ transformOrigin: "304px 206px" }}>
-          <path
-            d="M304,206 C276,118 206,58 146,80 C102,98 140,176 304,206Z"
-            fill="url(#b-wing)"
-            stroke="#eef1ff"
-            strokeOpacity="0.6"
-            strokeWidth="1.6"
-          />
-          <path d="M300,200 C258,150 206,112 160,98 M294,204 C246,180 196,164 150,150 M282,196 C240,130 214,104 196,84" fill="none" stroke="#ffffff" strokeOpacity="0.35" strokeWidth="1.2" />
-        </g>
-      </g>
-
-      {/* Star glint on the tip of the sting */}
-      <g transform={`translate(${STING_TIP[0].toFixed(1)} ${STING_TIP[1].toFixed(1)})`}>
-        <g className="bee-glint">
-          <circle r="34" fill="url(#b-glint)" opacity="0.8" />
-          <path d="M0,-40 C2,-6 6,-2 40,0 C6,2 2,6 0,40 C-2,6 -6,2 -40,0 C-6,-2 -2,-6 0,-40Z" fill="#fff" filter="url(#b-glow)" />
-          <path d="M0,-18 C1,-3 3,-1 18,0 C3,1 1,3 0,18 C-1,3 -3,1 -18,0 C-3,-1 -1,-3 0,-18Z" fill="#fff" transform="rotate(45)" opacity="0.85" />
         </g>
       </g>
     </svg>
