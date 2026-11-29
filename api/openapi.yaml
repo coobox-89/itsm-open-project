@@ -1,48 +1,199 @@
 openapi: 3.1.0
 info:
-  title: ITSM API
-  version: 0.1.0
-  description: API pubblica v1. La UI usa solo questi endpoint.
+  title: Alveo API
+  version: 0.4.0
+  description: |
+    API REST v1 di Alveo. L'interfaccia web usa solo questi endpoint.
+
+    Autenticazione: `Authorization: Bearer <access_token>`, ottenuto da `/auth/login`,
+    `/auth/register`, OAuth o (solo in demo) `/auth/demo`. Ogni dato è isolato per
+    spazio di lavoro. I ruoli sono `admin`, `agent` e `requester`: dove un endpoint
+    richiede un ruolo, la descrizione lo indica.
+
+    Gli errori hanno sempre la forma `{"error": "messaggio"}`: 401 senza sessione,
+    403 se il ruolo non basta, 404 se la risorsa non esiste nello spazio di lavoro,
+    422 se i dati non sono validi (compresi i passaggi di workflow non consentiti).
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
 servers:
   - url: /api/v1
+security:
+  - bearer: []
+
 paths:
+  /openapi.yaml:
+    get:
+      summary: Questo contratto
+      operationId: openapi
+      security: []
+      responses:
+        "200": { description: OpenAPI 3.1, content: { application/yaml: {} } }
+  /auth/providers:
+    get:
+      summary: Modalità di accesso disponibili
+      operationId: authProviders
+      security: []
+      responses:
+        "200": { description: Opzioni, content: { application/json: { schema: { $ref: "#/components/schemas/AuthOptions" } } } }
+  /auth/register:
+    post:
+      summary: Crea uno spazio di lavoro e il suo amministratore
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, organization]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10 }
+                organization: { type: string }
+      responses:
+        "201": { $ref: "#/components/responses/AuthSession" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/login:
+    post:
+      summary: Accesso con email e password
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/demo:
+    post:
+      summary: Accesso a un account demo (solo con ITSM_DEV_AUTH=true)
+      operationId: demoLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "403": { $ref: "#/components/responses/Error" }
+  /auth/oauth/{provider}/start:
+    get:
+      summary: Avvia l'accesso OAuth (redirect al provider, con PKCE)
+      operationId: oauthStart
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google, microsoft, github] } }
+      responses:
+        "302": { description: Redirect al provider }
+        "404": { $ref: "#/components/responses/Error" }
+  /auth/oauth/{provider}/callback:
+    get:
+      summary: Ritorno dal provider OAuth (redirect all'app con il token o l'errore)
+      operationId: oauthCallback
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google, microsoft, github] } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "302": { description: Redirect a `/#/oauth` }
+  /auth/me:
+    get:
+      summary: Persona collegata e spazi di lavoro
+      operationId: me
+      responses:
+        "200": { description: Persona, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+  /auth/logout:
+    post:
+      summary: Esce e revoca la sessione
+      operationId: logout
+      responses:
+        "204": { description: Uscito }
+  /auth/switch:
+    post:
+      summary: Passa a un altro spazio di lavoro della stessa persona
+      operationId: switchWorkspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [tenantId], properties: { tenantId: { type: string, format: uuid } } }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /session:
     get:
-      summary: Sessione corrente
+      summary: Sessione corrente e impostazioni utili all'interfaccia
       operationId: getSession
       responses:
-        "200":
-          description: Sessione
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-  /tickets:
+        "200": { description: Sessione, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+  /categories:
     get:
-      summary: Elenco ticket, più recenti prima
-      operationId: listTickets
+      summary: Categorie dei ticket
+      operationId: listCategories
+      responses:
+        "200": { $ref: "#/components/responses/Categories" }
+  /workflows:
+    get:
+      summary: Modello di lavoro e workflow dei quattro tipi di ticket
+      operationId: listWorkflows
       parameters:
-        - name: limit
+        - name: preview
           in: query
-          description: Numero massimo di ticket (1-200, default 50)
-          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+          description: Mostra i workflow di un altro modello senza attivarlo
+          schema: { $ref: "#/components/schemas/WorkflowMode" }
       responses:
         "200":
-          description: Elenco
+          description: Workflow
           content:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [mode, items]
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/Ticket" }
-        "401": { $ref: "#/components/responses/Error" }
+                  mode: { $ref: "#/components/schemas/WorkflowMode" }
+                  items: { type: array, items: { $ref: "#/components/schemas/Workflow" } }
+
+  /tickets:
+    get:
+      summary: Una pagina della lista ticket, con il conteggio di ogni vista
+      description: Il richiedente vede solo i ticket aperti a suo nome.
+      operationId: listTickets
+      parameters:
+        - { name: view, in: query, schema: { $ref: "#/components/schemas/ListView" } }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/TicketType" } }
+        - name: q
+          in: query
+          description: Ricerca senza accenti; ogni parola deve comparire in codice, titolo, descrizione, persone o categoria
+          schema: { type: string, maxLength: 200 }
+        - { name: sort, in: query, schema: { type: string, enum: [recent, oldest, updated, priority], default: recent } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 25 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200": { description: Pagina, content: { application/json: { schema: { $ref: "#/components/schemas/TicketPage" } } } }
+        "422": { $ref: "#/components/responses/Error" }
     post:
-      summary: Crea un ticket
+      summary: Apre un ticket
+      description: Il richiedente apre solo incident e service request, a suo nome e senza assegnatario.
       operationId: createTicket
       requestBody:
         required: true
@@ -50,27 +201,22 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CreateTicket" }
       responses:
-        "201":
-          description: Creato
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Ticket" }
+        "201": { $ref: "#/components/responses/Ticket" }
+        "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /tickets/{id}:
     parameters:
-      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: "#/components/parameters/Id"
     get:
-      summary: Dettaglio ticket
+      summary: Un ticket con SLA, XLA, storico e messaggi
+      description: Il richiedente vede solo i propri ticket e non riceve le note interne.
       operationId: getTicket
       responses:
-        "200":
-          description: Ticket
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Ticket" }
+        "200": { $ref: "#/components/responses/Ticket" }
         "404": { $ref: "#/components/responses/Error" }
     patch:
-      summary: Aggiorna stato, priorità o categoria
+      summary: Cambia fase, priorità, categoria o assegnatario (agente)
+      description: La fase deve essere tra i passaggi che il workflow consente dalla fase corrente.
       operationId: updateTicket
       requestBody:
         required: true
@@ -78,35 +224,35 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/UpdateTicket" }
       responses:
-        "200":
-          description: Ticket aggiornato
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Ticket" }
+        "200": { $ref: "#/components/responses/Ticket" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /tickets/{id}/suggestions:
+  /tickets/{id}/comments:
     parameters:
-      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: "#/components/parameters/Id"
     post:
-      summary: Chiede un suggerimento all'assistente
-      description: >
-        Con un provider esterno i dati personali vengono mascherati prima dell'invio.
-        Senza provider o in caso di errore si usano regole locali (meta.fallback = true).
-        L'interazione è registrata; la decisione si invia a /ai-interactions/{id}/decision.
-      operationId: suggest
+      summary: Risposta al richiedente o nota interna
+      description: Le note interne sono riservate agli agenti. La prima risposta di un agente a un ticket nuovo lo porta in lavorazione.
+      operationId: addComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                kind: { type: string, enum: [reply, note], default: reply }
+                body: { type: string, minLength: 1, maxLength: 20000 }
       responses:
-        "200":
-          description: Suggerimento
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SuggestionResult" }
+        "201": { $ref: "#/components/responses/Ticket" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /tickets/{id}/survey:
     parameters:
-      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: "#/components/parameters/Id"
     post:
-      summary: Registra il questionario di esperienza (ticket risolto o chiuso)
+      summary: Questionario di esperienza (CSAT e CES)
       operationId: submitSurvey
       requestBody:
         required: true
@@ -114,86 +260,405 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/Survey" }
       responses:
-        "200":
-          description: Ticket con XLA aggiornata
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Ticket" }
+        "200": { $ref: "#/components/responses/Ticket" }
         "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/swarm:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Aggiunge un esperto allo sciame (agente, modello swarming)
+      operationId: joinSwarm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [member], properties: { member: { type: string } } }
+      responses:
+        "200": { $ref: "#/components/responses/Ticket" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Toglie un esperto dallo sciame (agente)
+      operationId: leaveSwarm
+      parameters:
+        - { name: member, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/Ticket" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/suggestions:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Suggerimento dell'assistente (agente)
+      operationId: suggest
+      responses:
+        "200": { description: Suggerimento, content: { application/json: { schema: { $ref: "#/components/schemas/Suggestion" } } } }
+        "403": { $ref: "#/components/responses/Error" }
   /ai-interactions/{id}/decision:
     parameters:
-      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: "#/components/parameters/Id"
     post:
-      summary: Registra la decisione dell'operatore su un suggerimento
-      description: Con "accepted" vengono applicate priorità e categoria suggerite.
+      summary: Registra la decisione dell'operatore su un suggerimento (agente)
       operationId: decide
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: string, enum: [accepted, edited, discarded] }
+            schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [accepted, edited, discarded] } } }
       responses:
         "204": { description: Registrata }
-        "404": { $ref: "#/components/responses/Error" }
+  /views:
+    get:
+      summary: Le viste salvate della persona
+      operationId: listViews
+      responses:
+        "200":
+          description: Viste
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/SavedView" } } } }
+    post:
+      summary: Salva una vista (massimo 30 per persona)
+      operationId: saveView
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedView" }
+      responses:
+        "201": { description: Salvata, content: { application/json: { schema: { $ref: "#/components/schemas/SavedView" } } } }
         "422": { $ref: "#/components/responses/Error" }
+  /views/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Elimina una propria vista
+      operationId: deleteView
+      responses:
+        "204": { description: Eliminata }
+        "404": { $ref: "#/components/responses/Error" }
+  /people:
+    get:
+      summary: Rubrica di agenti e richiedenti (agente)
+      operationId: listPeople
+      responses:
+        "200": { $ref: "#/components/responses/People" }
+
+  /admin/settings:
+    get:
+      summary: Configurazione dello spazio di lavoro (admin)
+      operationId: getSettings
+      responses:
+        "200": { $ref: "#/components/responses/Settings" }
+    put:
+      summary: Salva la configurazione (admin)
+      operationId: putSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200": { $ref: "#/components/responses/Settings" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/categories:
+    post:
+      summary: Crea una categoria (admin)
+      operationId: createCategory
+      requestBody: { $ref: "#/components/requestBodies/Category" }
+      responses:
+        "201": { $ref: "#/components/responses/Category" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/categories/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica una categoria; i ticket seguono il nuovo nome (admin)
+      operationId: updateCategory
+      requestBody: { $ref: "#/components/requestBodies/Category" }
+      responses:
+        "200": { $ref: "#/components/responses/Category" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina una categoria non usata (admin)
+      operationId: deleteCategory
+      responses:
+        "204": { description: Eliminata }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people:
+    post:
+      summary: Aggiunge una persona (admin)
+      operationId: createPerson
+      requestBody: { $ref: "#/components/requestBodies/Person" }
+      responses:
+        "201": { $ref: "#/components/responses/Person" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica una persona; ticket e sciami seguono il nuovo nome (admin)
+      operationId: updatePerson
+      requestBody: { $ref: "#/components/requestBodies/Person" }
+      responses:
+        "200": { $ref: "#/components/responses/Person" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/audit:
+    get:
+      summary: Registro attività a catena di hash (admin)
+      operationId: audit
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Eventi, più recenti prima
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } } } }
+  /admin/system:
+    get:
+      summary: Versione e stato dell'installazione (admin)
+      operationId: system
+      responses:
+        "200": { description: Sistema, content: { application/json: { schema: { $ref: "#/components/schemas/SystemInfo" } } } }
+  /admin/ai/providers:
+    get:
+      summary: Provider AI collegabili (admin)
+      operationId: aiProviders
+      responses:
+        "200": { description: Provider, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+  /admin/ai/connections:
+    get:
+      summary: Connessioni AI dello spazio di lavoro; le chiavi non tornano mai (admin)
+      operationId: aiConnections
+      responses:
+        "200":
+          description: Connessioni
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AIConnection" } } } }
+    post:
+      summary: Collega un provider con la propria chiave (admin)
+      operationId: createAIConnection
+      requestBody: { $ref: "#/components/requestBodies/AIConnection" }
+      responses:
+        "201": { $ref: "#/components/responses/AIConnection" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/ai/connections/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica una connessione AI (admin)
+      operationId: updateAIConnection
+      requestBody: { $ref: "#/components/requestBodies/AIConnection" }
+      responses:
+        "200": { $ref: "#/components/responses/AIConnection" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina una connessione AI (admin)
+      operationId: deleteAIConnection
+      responses:
+        "204": { description: Eliminata }
+  /admin/ai/connections/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Prova la connessione con una richiesta reale (admin)
+      operationId: testAIConnection
+      responses:
+        "200":
+          description: Esito
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  message: { type: string }
+                  latencyMs: { type: integer }
+                  connection: { $ref: "#/components/schemas/AIConnection" }
+  /admin/ai/active:
+    post:
+      summary: Sceglie la connessione AI attiva (admin)
+      operationId: activateAIConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [id], properties: { id: { type: string } } }
+      responses:
+        "200":
+          description: Connessioni aggiornate
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AIConnection" } } } }
+
 components:
-  responses:
-    Error:
-      description: Errore
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  requestBodies:
+    Category:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } }
+    Person:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/Person" } } }
+    AIConnection:
+      required: true
       content:
         application/json:
           schema:
             type: object
-            required: [error]
+            required: [provider, label, model]
             properties:
-              error: { type: string }
+              provider: { type: string }
+              label: { type: string }
+              apiKey: { type: string, writeOnly: true }
+              clearKey: { type: boolean }
+              baseUrl: { type: string }
+              model: { type: string }
+              active: { type: boolean }
+  responses:
+    Error:
+      description: Errore
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    AuthSession:
+      description: Sessione
+      content: { application/json: { schema: { $ref: "#/components/schemas/AuthSession" } } }
+    Ticket:
+      description: Ticket
+      content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } }
+    Categories:
+      description: Categorie
+      content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Category" } } } } } }
+    Category:
+      description: Categoria
+      content: { application/json: { schema: { $ref: "#/components/schemas/Category" } } }
+    People:
+      description: Persone
+      content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Person" } } } } } }
+    Person:
+      description: Persona
+      content: { application/json: { schema: { $ref: "#/components/schemas/Person" } } }
+    Settings:
+      description: Configurazione
+      content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } }
+    AIConnection:
+      description: Connessione AI
+      content: { application/json: { schema: { $ref: "#/components/schemas/AIConnection" } } }
+
   schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Role: { type: string, enum: [admin, agent, requester] }
+    Status:
+      type: string
+      description: Ciclo di vita. pending ferma l'orologio SLA, resolved e closed lo chiudono.
+      enum: [new, in_progress, pending, resolved, closed]
+    TicketType:
+      type: string
+      description: request è la service request (in ingresso si accetta anche service_request)
+      enum: [incident, request, problem, change]
+    WorkflowMode: { type: string, enum: [itil, swarming] }
+    ListView: { type: string, enum: [open, attention, at_risk, breached, unassigned, pending, done, all], default: open }
+    AuthOptions:
+      type: object
+      properties:
+        login: { type: array, items: { type: string } }
+        email: { type: boolean }
+        signup: { type: boolean }
+        demo: { type: boolean }
+    Me:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        emailVerified: { type: boolean }
+        role: { $ref: "#/components/schemas/Role" }
+        tenantId: { type: string }
+        organization: { type: string }
+        demo: { type: boolean }
+        workspaces:
+          type: array
+          items: { type: object, properties: { id: { type: string }, name: { type: string }, role: { $ref: "#/components/schemas/Role" } } }
+    AuthSession:
+      type: object
+      required: [access_token, expires_in, user]
+      properties:
+        access_token: { type: string }
+        expires_in: { type: integer, description: Secondi di validità }
+        user: { $ref: "#/components/schemas/Me" }
     Session:
       type: object
       properties:
         authenticated: { type: boolean }
         devMode: { type: boolean }
+        demo: { type: boolean }
+        organization: { type: string }
         aiEnabled: { type: boolean }
-        user:
-          type: object
-          properties:
-            name: { type: string }
+        assistantEnabled: { type: boolean }
+        suggestOnNew: { type: boolean }
+        user: { type: object, properties: { id: { type: string }, name: { type: string }, email: { type: string }, role: { $ref: "#/components/schemas/Role" } } }
+    Stage:
+      type: object
+      required: [key, label, status, next]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        hint: { type: string }
+        next: { type: array, items: { type: string }, description: Fasi raggiungibili da questa }
+        swarm: { type: boolean, description: Fase in cui lavora lo sciame }
+    Workflow:
+      type: object
+      required: [type, label, prefix, stages]
+      properties:
+        type: { $ref: "#/components/schemas/TicketType" }
+        label: { type: string }
+        prefix: { type: string, enum: [INC, REQ, PRB, CHG] }
+        stages: { type: array, items: { $ref: "#/components/schemas/Stage" }, description: La prima è la fase iniziale }
     CreateTicket:
       type: object
-      required: [type, title]
+      required: [title]
       properties:
-        type: { type: string, enum: [incident, request] }
+        type: { $ref: "#/components/schemas/TicketType" }
         title: { type: string, minLength: 1, maxLength: 300 }
         description: { type: string }
         requester: { type: string }
         category: { type: string }
-        priority: { type: integer, minimum: 1, maximum: 4 }
+        priority: { type: integer, minimum: 1, maximum: 4, default: 3 }
+        assignee: { type: string }
     UpdateTicket:
       type: object
       properties:
-        status: { $ref: "#/components/schemas/Status" }
+        stage: { type: string, description: Fase di destinazione del workflow }
+        status:
+          allOf: [{ $ref: "#/components/schemas/Status" }]
+          description: Alternativa a stage per i client che conoscono solo lo stato; porta alla prima fase consentita con quello stato
         priority: { type: integer, minimum: 1, maximum: 4 }
         category: { type: string }
-    Status:
-      type: string
-      enum: [new, in_progress, pending, resolved, closed]
+        assignee: { type: string, description: In modalità swarming è l'owner dello sciame }
     Ticket:
       type: object
-      required: [id, key, type, title, status, priority, sla, xla]
+      required: [id, key, type, title, status, stage, priority, sla, xla, history, swarm]
       properties:
         id: { type: string, format: uuid }
-        key: { type: string, examples: [INC-42] }
-        type: { type: string, enum: [incident, request] }
+        key: { type: string, examples: ["INC-42", "CHG-7"] }
+        type: { $ref: "#/components/schemas/TicketType" }
         title: { type: string }
         description: { type: string }
         requester: { type: string }
         category: { type: string }
         priority: { type: integer, minimum: 1, maximum: 4 }
         status: { $ref: "#/components/schemas/Status" }
+        stage: { type: string, description: Fase del workflow nel modello attivo }
+        assignee: { type: string }
+        swarm: { type: array, items: { type: string }, description: Esperti nello sciame oltre all'owner }
         reopened: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -201,9 +666,50 @@ components:
         sla: { $ref: "#/components/schemas/SLA" }
         xla: { $ref: "#/components/schemas/XLA" }
         survey: { $ref: "#/components/schemas/Survey" }
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { $ref: "#/components/schemas/Status" }
+              stage: { type: string }
+              label: { type: string, description: Nome della fase quando il ticket ci è entrato }
+              at: { type: string, format: date-time }
+        comments:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              author: { type: string }
+              kind: { type: string, enum: [reply, note] }
+              body: { type: string }
+              createdAt: { type: string, format: date-time }
+    TicketPage:
+      type: object
+      required: [items, total, offset, limit, counts]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
+        total: { type: integer }
+        offset: { type: integer }
+        limit: { type: integer }
+        counts:
+          type: object
+          description: Numero di ticket di ogni vista, con la stessa ricerca e lo stesso tipo
+          additionalProperties: { type: integer }
+    SavedView:
+      type: object
+      required: [name]
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        view: { $ref: "#/components/schemas/ListView" }
+        type: { type: string, enum: ["", incident, request, problem, change] }
+        q: { type: string, maxLength: 200 }
+        sort: { type: string, enum: [recent, oldest, updated, priority] }
+        createdAt: { type: string, format: date-time, readOnly: true }
     SLA:
       type: object
-      description: Tempo di risoluzione in minuti lavorativi (calendario italiano).
       properties:
         state: { type: string, enum: [ok, at_risk, breached, paused, met] }
         targetMinutes: { type: integer }
@@ -214,20 +720,19 @@ components:
     XLA:
       type: object
       properties:
-        score: { type: [number, "null"], minimum: 0, maximum: 100 }
+        score: { type: [number, "null"] }
         band: { type: string, enum: [good, warning, critical, unknown] }
-        measured: { type: integer, description: Numero di segnali disponibili (0-3) }
+        measured: { type: integer }
     Survey:
       type: object
       properties:
         csat: { type: integer, minimum: 1, maximum: 5 }
         ces: { type: integer, minimum: 1, maximum: 7 }
         comment: { type: string }
-    SuggestionResult:
+    Suggestion:
       type: object
       properties:
-        interactionId: { type: string, format: uuid }
-        warning: { type: string }
+        interactionId: { type: string }
         suggestion:
           type: object
           properties:
@@ -236,13 +741,97 @@ components:
             priority: { type: integer }
             draft: { type: string }
             why: { type: string }
-            sentiment: { type: number, minimum: -1, maximum: 1 }
-        meta:
+            sentiment: { type: number }
+        meta: { type: object }
+        warning: { type: string }
+    Category:
+      type: object
+      required: [name]
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 80 }
+        description: { type: string }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        active: { type: boolean }
+        tickets: { type: integer, readOnly: true }
+    Person:
+      type: object
+      required: [name, email]
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 120 }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        team: { type: string }
+        skills: { type: array, items: { type: string } }
+        active: { type: boolean }
+        open: { type: integer, readOnly: true, description: Ticket aperti assegnati }
+    Settings:
+      type: object
+      properties:
+        organization: { type: string }
+        hours:
           type: object
           properties:
-            provider: { type: string }
-            model: { type: string }
-            promptVersion: { type: string }
-            redactions: { type: integer }
-            latencyMs: { type: integer }
-            fallback: { type: boolean }
+            timezone: { type: string }
+            start: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            end: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            workdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+            nationalHolidays: { type: boolean }
+        sla:
+          type: object
+          description: Obiettivi di risoluzione in minuti lavorativi
+          properties: { p1: { type: integer }, p2: { type: integer }, p3: { type: integer }, p4: { type: integer } }
+        xla:
+          type: object
+          properties:
+            csat: { type: number }
+            ces: { type: number }
+            sentiment: { type: number }
+            reopenPenalty: { type: number }
+            good: { type: number }
+            warning: { type: number }
+        assistant:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            redaction: { type: boolean }
+            humanReview: { type: boolean }
+            suggestOnNew: { type: boolean }
+        workflow: { $ref: "#/components/schemas/WorkflowMode" }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    AuditEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        actor: { type: string }
+        action: { type: string }
+        entity: { type: string }
+        entityId: { type: string }
+        data: { type: object }
+        at: { type: string, format: date-time }
+        hash: { type: string }
+    SystemInfo:
+      type: object
+      properties:
+        version: { type: string }
+        aiProvider: { type: string }
+        aiModel: { type: string }
+        aiEnabled: { type: boolean }
+        aiSource: { type: string, enum: [tenant, installation, none] }
+        secretsReady: { type: boolean }
+    AIConnection:
+      type: object
+      properties:
+        id: { type: string }
+        provider: { type: string }
+        providerLabel: { type: string }
+        label: { type: string }
+        keyHint: { type: string, description: Ultime 4 cifre della chiave }
+        hasKey: { type: boolean }
+        baseUrl: { type: string }
+        model: { type: string }
+        active: { type: boolean }
+        lastTestAt: { type: [string, "null"], format: date-time }
+        lastTestOk: { type: [boolean, "null"] }
+        lastTestMsg: { type: string }

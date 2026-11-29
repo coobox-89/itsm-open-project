@@ -1,10 +1,10 @@
-# ITSM (code name)
+# Alveo
 
 Open-source ITSM platform built for MSPs and Italian organisations: ticketing, SLA and experience (XLA) tracking, and a built-in assistant that works with the model provider you choose. CMDB, assets, knowledge base, contracts, vendors and projects are on the roadmap. Runs On-Prem or as SaaS from the same code.
 
 [Versione italiana](README.md)
 
-> Status: pre-alpha. This repository holds the first vertical slice (ticket → SLA/XLA → suggestion). Do not use it in production.
+> Status: pre-alpha, heading for the MVP. Do not use it in production yet.
 
 ## Quick start
 
@@ -12,11 +12,12 @@ Open-source ITSM platform built for MSPs and Italian organisations: ticketing, S
 docker compose up --build
 ```
 
-Open http://localhost:8080. Compose starts PostgreSQL, runs migrations, creates a demo tenant with three sample tickets and enables the development login.
+Open http://localhost:8080. Compose starts PostgreSQL, runs migrations, creates a demo tenant with sample tickets and enables the demo accounts.
 
 ## Features in this slice
 
-- Tickets (incidents and requests) with status history.
+- Tickets with ITIL workflows: incidents, service requests, problems and changes, each with its own stages and allowed moves, enforced by the server. Incidents and service requests follow either ITIL base (first and second level) or swarming (a swarm of experts led by an owner, no tiers).
+- A ticket list built for large volumes: server-side paging and accent-insensitive search, view and type filters, sorting and per-person saved views.
 - SLA on an Italian business calendar (Mon-Fri 9-18 Europe/Rome, national holidays excluded); "pending" pauses the clock.
 - XLA score (0-100) from CSAT, CES and message sentiment.
 - Assistant with OpenAI, Anthropic, Mistral, Ollama or any OpenAI-compatible endpoint, or no model at all (local rules). Personal data is masked before it reaches an external provider; every suggestion and the agent's decision are logged.
@@ -24,7 +25,7 @@ Open http://localhost:8080. Compose starts PostgreSQL, runs migrations, creates 
 
 ## Development
 
-Requirements: Go 1.26+, Node.js 22+, PostgreSQL 16. See the Italian README for commands, or run `make help`.
+Requirements: Go 1.26+, Node.js 22+, PostgreSQL 16. See the Italian README for commands, or run `make help`. Browser tests live in `e2e/` (Playwright) and run in CI on every pull request; the API contract is `api/openapi.yaml`, served at `/api/v1/openapi.yaml` and checked against the router by the tests.
 
 ## Contributing
 

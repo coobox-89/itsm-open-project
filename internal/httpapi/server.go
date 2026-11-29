@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/coobox-89/itsm-open-project/api"
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
@@ -31,6 +32,9 @@ type Options struct {
 	AIEnabled bool
 	// Web holds the built single-page app; nil serves the API only.
 	Web fs.FS
+	// AuthRateLimit is how many sign-in attempts one address may make per
+	// minute; zero means 20.
+	AuthRateLimit int
 }
 
 // New builds the router.
@@ -46,9 +50,17 @@ func New(o Options) http.Handler {
 	h := &handlers{o: o}
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(middleware.AllowContentType("application/json"))
+		r.Get("/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+			_, _ = w.Write(api.OpenAPI)
+		})
 		r.Get("/auth/providers", h.authProviders)
 		r.Group(func(r chi.Router) {
-			r.Use(newLimiter(20, time.Minute).middleware)
+			limit := o.AuthRateLimit
+			if limit <= 0 {
+				limit = 20
+			}
+			r.Use(newLimiter(limit, time.Minute).middleware)
 			r.Post("/auth/register", h.register)
 			r.Post("/auth/login", h.login)
 			r.Post("/auth/demo", h.demoLogin)

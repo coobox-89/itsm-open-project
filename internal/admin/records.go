@@ -238,8 +238,11 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 					p.ID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active)
 			}
 			if err == nil && old != p.Name {
-				// Keep assigned tickets attached to the renamed person.
+				// Keep assigned tickets and swarms attached to the renamed person.
 				_, err = tx.Exec(ctx, `UPDATE tickets SET assignee = $2 WHERE assignee = $1`, old, p.Name)
+				if err == nil {
+					_, err = tx.Exec(ctx, `UPDATE ticket_swarm SET member = $2 WHERE member = $1`, old, p.Name)
+				}
 			}
 		}
 		if err != nil {

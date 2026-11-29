@@ -4,11 +4,12 @@ Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: t
 
 [English version](README.en.md)
 
-> Stato: pre-alpha. Questo repository contiene il primo vertical slice (ticket → SLA/XLA → suggerimento). Non usarlo in produzione.
+> Stato: pre-alpha, verso l'MVP. Non usarlo ancora in produzione.
 
 ## Cosa fa oggi
 
-- **Ticket**: incidenti e richieste con stato, priorità, categoria e cronologia degli stati.
+- **Ticket con workflow ITIL**: incident (INC), service request (REQ), problem (PRB) e change (CHG), ciascuno con le sue fasi e i passaggi consentiti, verificati dal server. Per incident e service request si sceglie il modello: **ITIL base** (primo e secondo livello) o **Swarming** (uno sciame di esperti guidato da un owner, senza livelli).
+- **Lista per grandi volumi**: paginazione e ricerca sul server, senza accenti, filtri per vista e per tipo, ordinamenti e viste salvate per persona.
 - **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
 - **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
 - **Assistente**: sintesi, categoria, priorità e bozza di risposta. Funziona con OpenAI, Anthropic, Mistral, Ollama o qualsiasi endpoint compatibile OpenAI, oppure senza alcun modello (regole locali). Verso i provider esterni i dati personali (email, IBAN, codice fiscale, partita IVA, telefono, IP) vengono mascherati. Ogni suggerimento e la decisione dell'operatore (accettato, modificato, scartato) sono registrati.
@@ -41,6 +42,7 @@ Ci si registra con email e password (Argon2id) oppure con Google, Microsoft o Gi
 | `ITSM_OAUTH_MICROSOFT_CLIENT_ID`, `ITSM_OAUTH_MICROSOFT_CLIENT_SECRET` | app registrata in Microsoft Entra (account aziendali e personali) |
 | `ITSM_OAUTH_GITHUB_CLIENT_ID`, `ITSM_OAUTH_GITHUB_CLIENT_SECRET` | OAuth App di GitHub |
 | `ITSM_DEV_AUTH` | `true` per gli account demo senza password: solo demo e sviluppo |
+| `ITSM_AUTH_RATE_LIMIT` | tentativi di accesso al minuto per indirizzo (default 20); si alza solo per i test |
 
 L'URL di ritorno da registrare presso ogni provider è `<ITSM_PUBLIC_URL>/api/v1/auth/oauth/<provider>/callback`, con `google`, `microsoft` o `github`. Il pulsante di un provider compare solo quando le sue due variabili sono impostate.
 
@@ -82,7 +84,12 @@ Test:
 make test                 # test unitari
 make test-integration     # richiede ITSM_TEST_DATABASE_URL
 make lint                 # gofmt, go vet, typecheck del frontend
+make test-e2e             # test nel browser con Playwright, su un server avviato con i dati demo
 ```
+
+I test end-to-end (`e2e/`) girano in CI a ogni pull request su un database nuovo: accesso e ruoli, ricerca, assistente, lista, workflow ITIL e Swarming, desktop e mobile. Per lanciarli in locale avvia il server con `ITSM_DEV_AUTH=true ITSM_SEED_DEMO=true ITSM_AUTH_RATE_LIMIT=1000` su un database vuoto; `E2E_BASE_URL` indica l'indirizzo (default `http://localhost:8090`).
+
+Il contratto delle API è in `api/openapi.yaml` ed è servito su `/api/v1/openapi.yaml`; un test verifica che ogni rotta sia documentata e che ogni operazione documentata esista.
 
 ### Demo online
 

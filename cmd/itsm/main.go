@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -263,6 +264,10 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiIn
 		return err
 	}
 	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model}
+	// Raised only by test runs that sign in many times from one address.
+	if n, err := strconv.Atoi(os.Getenv("ITSM_AUTH_RATE_LIMIT")); err == nil && n > 0 {
+		opts.AuthRateLimit = n
+	}
 	if dist, err := fs.Sub(web.Dist, "dist"); err == nil {
 		if _, err := fs.Stat(dist, "index.html"); err == nil {
 			opts.Web = dist
