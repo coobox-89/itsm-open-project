@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/ai"
+	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
 	"github.com/coobox-89/itsm-open-project/internal/secret"
@@ -44,7 +47,17 @@ comandi:
 configurazione (variabili d'ambiente):
   ITSM_DATABASE_URL   stringa di connessione PostgreSQL (obbligatoria)
   ITSM_ADDR           indirizzo di ascolto (default :8080)
-  ITSM_DEV_AUTH       "true" per usare il tenant demo senza login (solo sviluppo)
+  ITSM_DEV_AUTH       "true" per gli account demo senza password (admin, agente,
+                      richiedente) nel tenant demo: solo per demo e sviluppo
+  ITSM_PUBLIC_URL     indirizzo pubblico (es. https://alveo.example.com), per il login social
+  ITSM_SESSION_SECRET segreto (almeno 32 caratteri) che firma le sessioni;
+                      se manca si usa ITSM_ENCRYPTION_KEY
+  ITSM_SIGNUP         "false" per chiudere la registrazione di nuovi spazi di lavoro
+  ITSM_OAUTH_GOOGLE_CLIENT_ID, ITSM_OAUTH_GOOGLE_CLIENT_SECRET
+  ITSM_OAUTH_MICROSOFT_CLIENT_ID, ITSM_OAUTH_MICROSOFT_CLIENT_SECRET
+  ITSM_OAUTH_GITHUB_CLIENT_ID, ITSM_OAUTH_GITHUB_CLIENT_SECRET
+                      app OAuth per "Continua con Google/Microsoft/GitHub";
+                      URL di ritorno: <ITSM_PUBLIC_URL>/api/v1/auth/oauth/<provider>/callback
   ITSM_SEED_DEMO      "true" per creare i dati demo all'avvio di "all" (se mancano)
   PORT                porta di ascolto se ITSM_ADDR non è impostata
   ITSM_ENCRYPTION_KEY segreto (almeno 32 caratteri) che cifra le chiavi API dei provider
@@ -184,6 +197,59 @@ func newTicketService(pool *pgxpool.Pool) (*ticket.Service, aiInfo, error) {
 	}, info, nil
 }
 
+// newAuthService configures sign-in from the environment.
+func newAuthService(ctx context.Context, adm *admin.Service) (*auth.Service, error) {
+	key := os.Getenv("ITSM_SESSION_SECRET")
+	if key == "" {
+		key = os.Getenv("ITSM_ENCRYPTION_KEY")
+	}
+	if len(key) < 32 {
+		slog.Warn("ITSM_SESSION_SECRET and ITSM_ENCRYPTION_KEY not set: sessions end when the server restarts")
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		key = hex.EncodeToString(b)
+	}
+	public := os.Getenv("ITSM_PUBLIC_URL")
+	if public == "" {
+		public = os.Getenv("RENDER_EXTERNAL_URL") // set by Render
+	}
+	a := &auth.Service{
+		Pool:        adm.Pool,
+		Key:         auth.SessionKey(key),
+		Box:         adm.Secrets,
+		PublicURL:   public,
+		AllowSignup: !strings.EqualFold(os.Getenv("ITSM_SIGNUP"), "false"),
+		Apps:        map[string]auth.App{},
+		OnWorkspaceCreated: func(ctx context.Context, tenantID, org, name, email string) error {
+			st := admin.Defaults()
+			st.Organization = org
+			if _, err := adm.SaveSettings(ctx, tenantID, name, st); err != nil {
+				return err
+			}
+			_, err := adm.SavePerson(ctx, tenantID, name, admin.Person{Name: name, Email: email, Role: "admin", Team: "Service Desk", Active: true})
+			return err
+		},
+	}
+	for _, p := range auth.ProviderOrder {
+		up := strings.ToUpper(p)
+		a.Apps[p] = auth.App{ClientID: os.Getenv("ITSM_OAUTH_" + up + "_CLIENT_ID"), ClientSecret: os.Getenv("ITSM_OAUTH_" + up + "_CLIENT_SECRET")}
+	}
+	if strings.EqualFold(os.Getenv("ITSM_DEV_AUTH"), "true") {
+		a.DemoTenantID = DemoTenantID
+		if err := db.CreateTenant(ctx, adm.Pool, DemoTenantID, "Demo MSP"); err != nil {
+			return nil, err
+		}
+		if err := a.EnsureDemoAccounts(ctx); err != nil {
+			return nil, fmt.Errorf("demo accounts: %w", err)
+		}
+		slog.Warn("demo accounts enabled: anyone can sign in to the demo tenant without a password; never use this in production")
+	}
+	slog.Info("sign-in configured", "providers", a.Providers(), "signup", a.AllowSignup, "public_url", public)
+	return a, nil
+}
+
 func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiInfo) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
@@ -192,11 +258,11 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiIn
 			addr = ":" + port
 		}
 	}
-	opts := httpapi.Options{Tickets: svc, Admin: adm, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model}
-	if strings.EqualFold(os.Getenv("ITSM_DEV_AUTH"), "true") {
-		opts.DevTenantID = DemoTenantID
-		slog.Warn("development login enabled: every request runs as the demo tenant; never use this in production")
+	authSvc, err := newAuthService(ctx, adm)
+	if err != nil {
+		return err
 	}
+	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model}
 	if dist, err := fs.Sub(web.Dist, "dist"); err == nil {
 		if _, err := fs.Stat(dist, "index.html"); err == nil {
 			opts.Web = dist

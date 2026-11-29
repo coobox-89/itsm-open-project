@@ -136,10 +136,10 @@ func (h *handlers) aiEnabled(r *http.Request) bool {
 	if h.o.AIEnabled {
 		return true
 	}
-	if h.o.Admin == nil || h.o.DevTenantID == "" {
+	if h.o.Admin == nil || tenantFrom(r) == "" {
 		return false
 	}
-	cs, err := h.o.Admin.AIConnections(r.Context(), h.o.DevTenantID)
+	cs, err := h.o.Admin.AIConnections(r.Context(), tenantFrom(r))
 	if err != nil {
 		return false
 	}

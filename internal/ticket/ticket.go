@@ -189,6 +189,25 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 
 // List returns the most recent tickets of the tenant.
 func (s *Service) List(ctx context.Context, tenantID string, limit int) ([]Ticket, error) {
+	return s.list(ctx, tenantID, limit, nil)
+}
+
+// ListByRequester returns the most recent tickets opened by one person,
+// matched case-insensitively on any of the given names or addresses.
+func (s *Service) ListByRequester(ctx context.Context, tenantID string, limit int, who ...string) ([]Ticket, error) {
+	keys := []string{}
+	for _, w := range who {
+		if w = strings.ToLower(strings.TrimSpace(w)); w != "" {
+			keys = append(keys, w)
+		}
+	}
+	if len(keys) == 0 {
+		return []Ticket{}, nil
+	}
+	return s.list(ctx, tenantID, limit, keys)
+}
+
+func (s *Service) list(ctx context.Context, tenantID string, limit int, requesters []string) ([]Ticket, error) {
 	cfg, err := s.config(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -198,7 +217,8 @@ func (s *Service) List(ctx context.Context, tenantID string, limit int) ([]Ticke
 	}
 	var out []Ticket
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+columns+` FROM tickets ORDER BY created_at DESC LIMIT $1`, limit)
+		rows, err := tx.Query(ctx, `SELECT `+columns+` FROM tickets
+			WHERE $2::text[] IS NULL OR lower(trim(requester)) = ANY($2) ORDER BY created_at DESC LIMIT $1`, limit, requesters)
 		if err != nil {
 			return err
 		}
