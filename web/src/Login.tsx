@@ -67,10 +67,18 @@ function ProviderMarquee() {
   );
 }
 
+// One claim per visit, picked at random: a plain lead-in and a gradient ending.
+const CLAIMS: [string, string][] = [
+  ["Il problema arriva.", "Lo sciame risolve"],
+  ["Il service desk che", "lavora come uno sciame"],
+  ["Meno rimpalli,", "risoluzione più veloce"],
+];
+
 const field =
   "block w-full rounded-xl border-0 bg-white/[0.07] px-3.5 py-2.5 text-sm text-white ring-1 ring-inset ring-white/15 placeholder:text-white/35 transition focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#ffb020]";
 
 export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => void; notice: string }) {
+  const [claim] = useState(() => CLAIMS[Math.floor(Math.random() * CLAIMS.length)]);
   const [opts, setOpts] = useState<AuthOptions | null>(null);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [form, setForm] = useState({ name: "", organization: "", email: "", password: "" });
@@ -131,8 +139,11 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
               <span className="text-xl font-extrabold tracking-[0.32em]">ALVEO</span>
             </div>
             <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl lg:text-[2.75rem] xl:text-5xl">
-              Il problema arriva.
-              <span className="block w-fit bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">Lo sciame risolve<span className="text-white">.</span></span>
+              {claim[0]}
+              <span className="block w-fit bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">
+                {claim[1]}
+                <span className="text-white">.</span>
+              </span>
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
               Alveo nasce per rendere la gestione dei servizi IT più collaborativa, trasparente e sostenibile. Open source, senza lock-in, dalle operations per le operations.
