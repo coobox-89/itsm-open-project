@@ -84,6 +84,8 @@ jobs:
         run: |
           missing=0
           for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            # Commit dei bot (Dependabot): non possono firmare il DCO.
+            case "$(git show -s --format=%ae "$c")" in *"[bot]@users.noreply.github.com") continue ;; esac
             if ! git show -s --format=%B "$c" | grep -q '^Signed-off-by: '; then
               echo "::error::commit $c senza Signed-off-by (usa git commit -s)"
               missing=1
