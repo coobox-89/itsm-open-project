@@ -85,6 +85,9 @@ type Service struct {
 	// Settings, when set, returns the tenant's own configuration; otherwise
 	// Calendar, Policy and the default XLA weights are used.
 	Settings func(ctx context.Context, tenantID string) (Config, error)
+	// Provider, when set, returns the AI provider the tenant connected with
+	// its own key; nil falls back to the installation default in AI.
+	Provider func(ctx context.Context, tenantID string) (ai.Provider, error)
 }
 
 func (s *Service) config(ctx context.Context, tenantID string) (Config, error) {
@@ -334,9 +337,12 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			return err
 		}
 		list := []Ticket{t}
-		err = s.loadDetails(ctx, tx, list)
+		if err := s.loadDetails(ctx, tx, list); err != nil {
+			return err
+		}
 		t = list[0]
-		return err
+		// Replies and notes stay part of the ticket's record after every change.
+		return loadComments(ctx, tx, &t)
 	})
 	if err != nil {
 		return Ticket{}, err

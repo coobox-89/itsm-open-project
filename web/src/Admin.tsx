@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Bot, Building2, Clock, HeartHandshake, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users } from "lucide-react";
 import { api, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo } from "./api";
+import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
 import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger } from "./ui";
 
@@ -89,6 +90,8 @@ export function Admin({ tab = "generale" }: { tab?: string }) {
 
           {usesSettings && settings && (
             <div
+              inert={!dirty}
+              aria-hidden={!dirty}
               className={`sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl bg-ink-950 px-4 py-3 text-white shadow-2xl transition duration-300 ${
                 dirty ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"
               }`}
@@ -330,13 +333,7 @@ function Experience({ s, set }: Edit) {
 }
 
 function Assistant({ s, set }: Edit) {
-  const [sys, setSys] = useState<SystemInfo | null>(null);
-  useEffect(() => {
-    api.system().then(setSys).catch(() => undefined);
-  }, []);
   const a = s.assistant;
-  const providers = ["openai", "anthropic", "mistral", "ollama", "openai-compatible"];
-  const names: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic", mistral: "Mistral", ollama: "Ollama (locale)", "openai-compatible": "Compatibile OpenAI", none: "Regole locali" };
   return (
     <>
       <Section title="Comportamento" hint="Valgono per tutti gli agenti dell'organizzazione.">
@@ -359,22 +356,7 @@ function Assistant({ s, set }: Edit) {
           ))}
         </div>
       </Section>
-      <Section title="Provider" hint="Si sceglie all'installazione; le chiavi restano nell'ambiente del server, mai nel database." i={1}>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[...providers, "none"].map((p) => {
-            const active = sys?.aiProvider === p;
-            return (
-              <div key={p} className={`rounded-xl p-4 transition ${active ? "bg-gradient-to-br from-volt-500 to-[#7a5af8] text-white shadow-lg" : "bg-canvas"}`}>
-                <p className="font-bold">{names[p]}</p>
-                <p className={`text-xs ${active ? "text-white/80" : "text-slate-500"}`}>{active ? `In uso · ${sys?.aiModel}` : "Disponibile"}</p>
-              </div>
-            );
-          })}
-        </div>
-        <p className="mt-4 inline-flex items-center gap-1.5 text-xs text-slate-500">
-          <ShieldCheck size={14} className="text-ok" /> Ogni suggerimento è registrato con provider, modello, versione del prompt e decisione dell'agente.
-        </p>
-      </Section>
+      <AIProviders />
     </>
   );
 }

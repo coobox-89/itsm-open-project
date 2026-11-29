@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/coobox-89/itsm-open-project/internal/db"
+	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/xla"
 )
@@ -176,6 +177,11 @@ func (s Settings) Weights() (xla.Weights, xla.Thresholds) {
 // Service reads and writes tenant configuration.
 type Service struct {
 	Pool *pgxpool.Pool
+	// Secrets encrypts provider API keys; nil means keys cannot be stored.
+	Secrets *secret.Box
+	// AllowPrivateAI lets tenants point AI connections at private addresses
+	// (on-prem installations with a local model server).
+	AllowPrivateAI bool
 }
 
 // Settings returns the tenant settings, or the defaults when none are saved.

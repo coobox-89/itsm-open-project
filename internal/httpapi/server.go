@@ -60,6 +60,13 @@ func New(o Options) http.Handler {
 			r.Get("/categories", h.listCategories)
 			r.Get("/people", h.listPeople)
 			r.Route("/admin", func(r chi.Router) {
+				r.Get("/ai/providers", h.aiProviders)
+				r.Get("/ai/connections", h.aiConnections)
+				r.Post("/ai/connections", h.saveAIConnection)
+				r.Put("/ai/connections/{id}", h.saveAIConnection)
+				r.Delete("/ai/connections/{id}", h.deleteAIConnection)
+				r.Post("/ai/connections/{id}/test", h.testAIConnection)
+				r.Post("/ai/active", h.activateAIConnection)
 				r.Get("/settings", h.getSettings)
 				r.Put("/settings", h.putSettings)
 				r.Post("/categories", h.saveCategory)
@@ -134,7 +141,7 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 		"devMode":          h.o.DevTenantID != "",
 		"user":             map[string]string{"name": "Giulia Ferri", "role": "admin"},
 		"organization":     org,
-		"aiEnabled":        h.o.AIEnabled,
+		"aiEnabled":        h.aiEnabled(r),
 		"assistantEnabled": assistant,
 		"suggestOnNew":     autoSuggest,
 	})

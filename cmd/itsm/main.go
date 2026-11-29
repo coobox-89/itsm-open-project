@@ -22,6 +22,7 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/ai"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
+	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 	"github.com/coobox-89/itsm-open-project/internal/worker"
@@ -46,8 +47,13 @@ configurazione (variabili d'ambiente):
   ITSM_DEV_AUTH       "true" per usare il tenant demo senza login (solo sviluppo)
   ITSM_SEED_DEMO      "true" per creare i dati demo all'avvio di "all" (se mancano)
   PORT                porta di ascolto se ITSM_ADDR non è impostata
-  ITSM_AI_PROVIDER    none | openai | mistral | ollama | openai-compatible | anthropic
-  ITSM_AI_BASE_URL    endpoint del provider (opzionale per i provider noti)
+  ITSM_ENCRYPTION_KEY segreto (almeno 32 caratteri) che cifra le chiavi API dei provider
+                      salvate dalla console; va conservato insieme ai backup del database
+  ITSM_AI_ALLOW_PRIVATE_URLS "true" per collegare provider su indirizzi privati (on-prem)
+  ITSM_AI_PROVIDER    provider predefinito dell'installazione: none, openai, anthropic,
+                      gemini, mistral, deepseek, openrouter, groq, together_ai,
+                      fireworks_ai, xai, ollama, openai-compatible
+  ITSM_AI_BASE_URL    endpoint del provider (obbligatorio per ollama e openai-compatible)
   ITSM_AI_API_KEY     chiave API del provider
   ITSM_AI_MODEL       nome del modello
 `
@@ -102,7 +108,13 @@ func run(cmd string) error {
 	if err != nil {
 		return err
 	}
-	adm := &admin.Service{Pool: pool}
+	adm := &admin.Service{Pool: pool, AllowPrivateAI: strings.EqualFold(os.Getenv("ITSM_AI_ALLOW_PRIVATE_URLS"), "true")}
+	if box, err := secret.New(os.Getenv("ITSM_ENCRYPTION_KEY")); err == nil {
+		adm.Secrets = box
+	} else {
+		slog.Warn("ITSM_ENCRYPTION_KEY not set: tenants cannot store AI provider keys")
+	}
+	svc.Provider = adm.ActiveAIProvider
 	svc.Settings = func(ctx context.Context, tenantID string) (ticket.Config, error) {
 		st, err := adm.Settings(ctx, tenantID)
 		if err != nil {

@@ -117,7 +117,62 @@ export interface SystemInfo {
   aiProvider: string;
   aiModel: string;
   aiEnabled: boolean;
-  providers: string[];
+  aiSource: "tenant" | "installation" | "none";
+  secretsReady: boolean;
+  installAI: string;
+  installAIModel: string;
+}
+
+export interface AIProviderInfo {
+  id: string;
+  label: string;
+  short: string;
+  tint: string;
+  tag: string;
+  blurb: string;
+  cost: string;
+  keyUrl: string;
+  site: string;
+  keyPrefix: string;
+  steps: string[];
+  suggestions: string[];
+  requiresKey: boolean;
+  requiresBaseUrl: boolean;
+  selfHosted: boolean;
+}
+
+export interface AIConnection {
+  id: string;
+  provider: string;
+  providerLabel: string;
+  label: string;
+  keyHint: string;
+  hasKey: boolean;
+  baseUrl: string;
+  model: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastTestAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMsg: string;
+}
+
+export interface AIConnectionInput {
+  provider: string;
+  label: string;
+  apiKey: string;
+  clearKey?: boolean;
+  baseUrl: string;
+  model: string;
+  active: boolean;
+}
+
+export interface AITestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  connection: AIConnection;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -167,4 +222,11 @@ export const api = {
   savePerson: (p: PersonInput, id?: string) => (id ? call<Person>("PUT", `/admin/people/${id}`, p) : call<Person>("POST", "/admin/people", p)),
   audit: () => call<Items<AuditEvent>>("GET", "/admin/audit?limit=80").then((r) => r.items),
   system: () => call<SystemInfo>("GET", "/admin/system"),
+  aiProviders: () => call<Items<AIProviderInfo>>("GET", "/admin/ai/providers").then((r) => r.items),
+  aiConnections: () => call<Items<AIConnection>>("GET", "/admin/ai/connections").then((r) => r.items),
+  saveAIConnection: (c: AIConnectionInput, id?: string) =>
+    id ? call<AIConnection>("PUT", `/admin/ai/connections/${id}`, c) : call<AIConnection>("POST", "/admin/ai/connections", c),
+  deleteAIConnection: (id: string) => call<void>("DELETE", `/admin/ai/connections/${id}`),
+  testAIConnection: (id: string) => call<AITestResult>("POST", `/admin/ai/connections/${id}/test`),
+  activateAI: (id: string) => call<Items<AIConnection>>("POST", "/admin/ai/active", { id }).then((r) => r.items),
 };
