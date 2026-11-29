@@ -9,6 +9,7 @@ interface Store {
   categories: Category[];
   people: Person[];
   workflows: Workflows | null;
+  openByType: Partial<Record<string, number>>;
   error: string;
   refresh: () => Promise<void>;
   refreshMeta: () => Promise<void>;
@@ -25,12 +26,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [workflows, setWorkflows] = useState<Workflows | null>(null);
+  const [openByType, setOpenByType] = useState<Partial<Record<string, number>>>({});
   const [error, setError] = useState("");
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const refresh = useCallback(async () => {
     try {
-      setTickets(await api.list());
+      const [list, open] = await Promise.all([api.list(), api.page({ view: "open", limit: 1 })]);
+      setTickets(list);
+      setOpenByType(open.openByType);
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -39,7 +43,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [s, c, w] = await Promise.all([api.session(), api.categories(), api.workflows()]);
+      const [s, c, w, open] = await Promise.all([api.session(), api.categories(), api.workflows(), api.page({ view: "open", limit: 1 })]);
+      setOpenByType(open.openByType);
       setSession(s);
       setCategories(c);
       setWorkflows(w);
@@ -68,7 +73,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ session, tickets, categories, people, workflows, error, refresh, refreshMeta, toast, toasts, setTicket }}>
+    <Ctx.Provider value={{ session, tickets, categories, people, workflows, openByType, error, refresh, refreshMeta, toast, toasts, setTicket }}>
       {children}
     </Ctx.Provider>
   );
