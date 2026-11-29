@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { go } from "./nav";
 import { Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Loader2, Search, X } from "lucide-react";
-import { api, type ListSort, type ListView, type SavedView, type TicketPage } from "./api";
-import { useStore } from "./store";
+import { api, type ListSort, type ListView, type SavedView, type TicketPage, type TicketType } from "./api";
+import { stageOf, typeLabel, useStore } from "./store";
 import { Avatar, Card, PriorityPill, SLABar, StatusPill, XLABadge, slaColor, stagger, timeAgo } from "./ui";
 
 const views: { id: ListView; label: string }[] = [
@@ -23,23 +23,33 @@ const sorts: { id: ListSort; label: string }[] = [
   { id: "oldest", label: "Meno recenti" },
 ];
 
+const types: { id: TicketType | ""; label: string }[] = [
+  { id: "", label: "Tutti i tipi" },
+  { id: "incident", label: "Incident" },
+  { id: "request", label: "Service request" },
+  { id: "problem", label: "Problem" },
+  { id: "change", label: "Change" },
+];
+
 const PAGE = 25;
 
-type State = { view: ListView; q: string; sort: ListSort; offset: number };
+type State = { view: ListView; type: TicketType | ""; q: string; sort: ListSort; offset: number };
 
 /** Reads the list state from the address: #/ticket?f=<view>&q=…&s=…&p=… (also the older f=q:…). */
 function parse(raw: string | undefined): State {
   const p = new URLSearchParams("f=" + (raw ?? ""));
   const f = p.get("f") ?? "";
-  if (f.startsWith("q:")) return { view: "all", q: f.slice(2), sort: "recent", offset: 0 };
+  if (f.startsWith("q:")) return { view: "all", type: "", q: f.slice(2), sort: "recent", offset: 0 };
   const view = (views.some((v) => v.id === f) ? f : "open") as ListView;
   const sort = (sorts.some((s) => s.id === p.get("s")) ? p.get("s") : "recent") as ListSort;
   const page = Math.max(1, Number(p.get("p")) || 1);
-  return { view, q: p.get("q") ?? "", sort, offset: (page - 1) * PAGE };
+  const type = (types.some((t) => t.id && t.id === p.get("t")) ? p.get("t") : "") as TicketType | "";
+  return { view, type, q: p.get("q") ?? "", sort, offset: (page - 1) * PAGE };
 }
 
 function hashOf(s: State) {
   const p = new URLSearchParams({ f: s.view });
+  if (s.type) p.set("t", s.type);
   if (s.q.trim()) p.set("q", s.q.trim());
   if (s.sort !== "recent") p.set("s", s.sort);
   if (s.offset) p.set("p", String(s.offset / PAGE + 1));
@@ -47,7 +57,7 @@ function hashOf(s: State) {
 }
 
 export function TicketList({ initialFilter }: { initialFilter?: string }) {
-  const { tickets, categories, toast } = useStore();
+  const { tickets, categories, toast, workflows } = useStore();
   const [st, setSt] = useState<State>(() => parse(initialFilter));
   const [typed, setTyped] = useState(st.q);
   const [page, setPage] = useState<TicketPage | null>(null);
@@ -80,7 +90,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
     const n = ++seq.current;
     setLoading(true);
     try {
-      const p = await api.page({ view: s.view, q: s.q.trim(), sort: s.sort, offset: s.offset, limit: PAGE });
+      const p = await api.page({ view: s.view, type: s.type, q: s.q.trim(), sort: s.sort, offset: s.offset, limit: PAGE });
       if (n !== seq.current) return;
       setPage(p);
       setError("");
@@ -105,11 +115,11 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
   const total = page?.total ?? 0;
   const from = total ? st.offset + 1 : 0;
   const to = Math.min(st.offset + PAGE, total);
-  const current = saved.find((v) => v.view === st.view && v.q === st.q.trim() && v.sort === st.sort);
+  const current = saved.find((v) => v.view === st.view && (v.type ?? "") === st.type && v.q === st.q.trim() && v.sort === st.sort);
 
   const saveView = async (name: string) => {
     try {
-      const v = await api.saveView({ name, view: st.view, q: st.q.trim(), sort: st.sort });
+      const v = await api.saveView({ name, view: st.view, type: st.type, q: st.q.trim(), sort: st.sort });
       setSaved((xs) => [...xs, v].sort((a, b) => a.name.localeCompare(b.name, "it")));
       setNaming(null);
       toast(`Vista "${v.name}" salvata`);
@@ -133,7 +143,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">Ticket</h1>
-          <p className="text-sm text-slate-500">Incidenti e richieste, con SLA ed esperienza sempre in vista</p>
+          <p className="text-sm text-slate-500">Incident, service request, problem e change, con SLA ed esperienza sempre in vista</p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <label className="relative sm:w-72">
@@ -154,6 +164,18 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
               className="w-full rounded-xl border-0 bg-white py-2 pl-9 pr-3 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
             />
           </label>
+          <select
+            value={st.type}
+            onChange={(e) => setSt((s) => ({ ...s, type: e.target.value as TicketType | "", offset: 0 }))}
+            aria-label="Tipo di ticket"
+            className="rounded-xl border-0 bg-white py-2 pl-3 pr-8 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
+          >
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
           <select
             value={st.sort}
             onChange={(e) => setSt((s) => ({ ...s, sort: e.target.value as ListSort, offset: 0 }))}
@@ -197,7 +219,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
           >
             <button
               onClick={() => {
-                setSt({ view: v.view, q: v.q, sort: v.sort, offset: 0 });
+                setSt({ view: v.view, type: v.type ?? "", q: v.q, sort: v.sort, offset: 0 });
                 setTyped(v.q);
               }}
               className="inline-flex items-center gap-1.5 py-1 pl-3 pr-1.5"
@@ -269,7 +291,8 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                       <span className="tabular font-semibold text-slate-600">{t.key}</span>
                       <PriorityPill p={t.priority} />
-                      <StatusPill s={t.status} />
+                      <StatusPill s={t.status} label={stageOf(workflows, t)?.label} />
+                      {t.type !== "incident" && <span className="font-semibold text-slate-600">{typeLabel[t.type]}</span>}
                       <span className="inline-flex items-center gap-1">
                         <span className="h-2 w-2 rounded-full" style={{ background: color[t.category] ?? "#8a92b2" }} />
                         {t.category}

@@ -62,6 +62,7 @@ func New(o Options) http.Handler {
 			r.Post("/auth/switch", h.switchWorkspace)
 			r.Get("/session", h.session)
 			r.Get("/categories", h.listCategories)
+			r.Get("/workflows", h.workflows)
 			// Requesters reach these too, limited to their own tickets.
 			r.Get("/tickets", h.listTickets)
 			r.Get("/views", h.listViews)
@@ -74,6 +75,8 @@ func New(o Options) http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(require(auth.RoleAgent))
 				r.Patch("/tickets/{id}", h.updateTicket)
+				r.Post("/tickets/{id}/swarm", h.joinSwarm)
+				r.Delete("/tickets/{id}/swarm", h.leaveSwarm)
 				r.Post("/tickets/{id}/suggestions", h.suggest)
 				r.Post("/ai-interactions/{id}/decision", h.decide)
 				r.Get("/people", h.listPeople)
@@ -160,7 +163,7 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 // terms, an order and an offset. Requesters only ever see their own tickets.
 func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	q := ticket.Query{View: v.Get("view"), Q: v.Get("q"), Sort: v.Get("sort")}
+	q := ticket.Query{View: v.Get("view"), Type: v.Get("type"), Q: v.Get("q"), Sort: v.Get("sort")}
 	q.Limit, _ = strconv.Atoi(v.Get("limit"))
 	q.Offset, _ = strconv.Atoi(v.Get("offset"))
 	p := principal(r)
@@ -219,8 +222,13 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p := principal(r); !p.Can(auth.RoleAgent) {
-		// Requesters open tickets for themselves and cannot assign them.
+		// Requesters open incidents and service requests for themselves and
+		// cannot assign them; problems and changes are opened by IT.
 		in.Requester, in.Assignee = p.Name, ""
+		if in.Type != "" && in.Type != ticket.TypeIncident && in.Type != ticket.TypeRequest && in.Type != "service_request" {
+			writeError(w, http.StatusForbidden, "puoi aprire solo incident e service request")
+			return
+		}
 	}
 	t, err := h.o.Tickets.Create(r.Context(), tenantFrom(r), actor(r), in)
 	if err != nil {
@@ -244,6 +252,42 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := h.o.Tickets.Update(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (h *handlers) workflows(w http.ResponseWriter, r *http.Request) {
+	mode, wfs, err := h.o.Tickets.TenantWorkflows(r.Context(), tenantFrom(r))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	// ?preview=swarming shows another model before the admin switches to it.
+	if p := r.URL.Query().Get("preview"); ticket.ValidMode(p) {
+		mode, wfs = p, ticket.Workflows(p)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "items": wfs})
+}
+
+func (h *handlers) joinSwarm(w http.ResponseWriter, r *http.Request) {
+	var in ticket.SwarmInput
+	if !decode(w, r, &in) {
+		return
+	}
+	t, err := h.o.Tickets.JoinSwarm(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (h *handlers) leaveSwarm(w http.ResponseWriter, r *http.Request) {
+	in := ticket.SwarmInput{Member: r.URL.Query().Get("member")}
+	t, err := h.o.Tickets.LeaveSwarm(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -287,7 +331,9 @@ func (h *handlers) comment(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	in.FromRequester = false
 	if !principal(r).Can(auth.RoleAgent) {
+		in.FromRequester = true
 		if in.Kind == "note" {
 			writeError(w, http.StatusForbidden, "le note interne sono riservate agli agenti")
 			return

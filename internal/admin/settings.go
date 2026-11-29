@@ -71,7 +71,10 @@ type Settings struct {
 	SLA          SLATargets `json:"sla"`
 	XLA          XLA        `json:"xla"`
 	Assistant    Assistant  `json:"assistant"`
-	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
+	// Workflow is the model incidents and service requests follow: "itil"
+	// (first and second level) or "swarming" (a swarm led by an owner).
+	Workflow  string     `json:"workflow"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }
 
 // Defaults are the starter settings of a new tenant.
@@ -84,6 +87,7 @@ func Defaults() Settings {
 		SLA:          SLATargets{P1: p[1], P2: p[2], P3: p[3], P4: p[4]},
 		XLA:          XLA{CSAT: w.CSAT, CES: w.CES, Sentiment: w.Sentiment, ReopenPenalty: w.ReopenPenalty, Good: th.Good, Warning: th.Warning},
 		Assistant:    Assistant{Enabled: true, Redaction: true, HumanReview: true},
+		Workflow:     "itil",
 	}
 }
 
@@ -130,6 +134,12 @@ func (s *Settings) Validate() error {
 	}
 	if !(s.SLA.P1 <= s.SLA.P2 && s.SLA.P2 <= s.SLA.P3 && s.SLA.P3 <= s.SLA.P4) {
 		return ValidationError{"gli obiettivi SLA devono crescere da P1 a P4"}
+	}
+	if s.Workflow == "" {
+		s.Workflow = "itil"
+	}
+	if s.Workflow != "itil" && s.Workflow != "swarming" {
+		return ValidationError{"modello di workflow non valido: usa itil o swarming"}
 	}
 	x := s.XLA
 	if x.CSAT < 0 || x.CES < 0 || x.Sentiment < 0 || x.CSAT+x.CES+x.Sentiment == 0 {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, CornerDownLeft, Search as SearchIcon, Tag, Ticket as TicketIcon, User } from "lucide-react";
 import { go } from "./nav";
 import { api, type Ticket } from "./api";
-import { useStore } from "./store";
+import { stageOf, useStore } from "./store";
 import { Avatar, PriorityPill, StatusPill } from "./ui";
 
 type Hit = { id: string; group: "Ticket" | "Persone" | "Categorie"; hash: string; render: () => React.ReactNode };
@@ -17,7 +17,7 @@ export function matches(needle: string, ...fields: (string | undefined)[]) {
 }
 
 export function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { people, categories } = useStore();
+  const { people, categories, workflows } = useStore();
   const [q, setQ] = useState("");
   // Tickets are searched on the server, so every ticket is found, not only the ones loaded.
   const [found, setFound] = useState<{ q: string; items: Ticket[] }>({ q: "", items: [] });
@@ -62,7 +62,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
             <span className="min-w-0 flex-1 truncate font-medium">{t.title}</span>
             <PriorityPill p={t.priority} />
             <span className="hidden sm:inline">
-              <StatusPill s={t.status} />
+              <StatusPill s={t.status} label={stageOf(workflows, t)?.label} />
             </span>
           </>
         ),

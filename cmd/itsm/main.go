@@ -134,7 +134,7 @@ func run(cmd string) error {
 			return ticket.Config{}, err
 		}
 		w, th := st.Weights()
-		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th}, nil
+		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow}, nil
 	}
 	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
 		if err := seed(ctx, pool, svc, adm); err != nil {

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { AlertTriangle, PackagePlus, Sparkles } from "lucide-react";
+import { AlertTriangle, GitPullRequestArrow, PackagePlus, Search, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { go } from "./nav";
 import { useStore } from "./store";
@@ -30,8 +30,15 @@ export function NewTicket() {
     setForm({ ...form, [k]: k === "priority" ? Number(e.target.value) : e.target.value });
 
   const types = [
-    { v: "incident", label: "Incidente", hint: "Qualcosa non funziona", icon: AlertTriangle, tone: "from-flare-500 to-[#ff2e7e]" },
-    { v: "request", label: "Richiesta", hint: "Mi serve qualcosa", icon: PackagePlus, tone: "from-volt-500 to-[#7a5af8]" },
+    { v: "incident", label: "Incident", hint: "Qualcosa non funziona", icon: AlertTriangle, tone: "from-flare-500 to-[#ff2e7e]" },
+    { v: "request", label: "Service request", hint: "Mi serve qualcosa", icon: PackagePlus, tone: "from-volt-500 to-[#7a5af8]" },
+    // Problems and changes are opened by IT, not by requesters.
+    ...(staff
+      ? [
+          { v: "problem", label: "Problem", hint: "Causa di incident ricorrenti", icon: Search, tone: "from-amber-500 to-[#f97316]" },
+          { v: "change", label: "Change", hint: "Modifica pianificata e approvata", icon: GitPullRequestArrow, tone: "from-emerald-500 to-[#0ea5e9]" },
+        ]
+      : []),
   ];
 
   return (

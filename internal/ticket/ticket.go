@@ -29,6 +29,16 @@ func (e ValidationError) Error() string { return e.Msg }
 // Statuses that are valid for a ticket. "pending" pauses the SLA clock.
 var validStatus = map[string]bool{"new": true, "in_progress": true, "pending": true, "resolved": true, "closed": true}
 
+// ErrTransition is returned when the workflow does not allow a move.
+func errTransition(w Workflow, from, to string) error {
+	a, _ := w.Stage(from)
+	b, ok := w.Stage(to)
+	if !ok {
+		return ValidationError{fmt.Sprintf("la fase %q non esiste nel workflow %s", to, w.Label)}
+	}
+	return ValidationError{fmt.Sprintf("il workflow %s non consente di passare da %s a %s", w.Label, a.Label, b.Label)}
+}
+
 // Ticket is the API representation, with computed SLA and XLA.
 type Ticket struct {
 	ID          string        `json:"id"`
@@ -40,6 +50,7 @@ type Ticket struct {
 	Category    string        `json:"category"`
 	Priority    int           `json:"priority"`
 	Status      string        `json:"status"`
+	Stage       string        `json:"stage"`
 	Assignee    string        `json:"assignee"`
 	Reopened    int           `json:"reopened"`
 	CreatedAt   time.Time     `json:"createdAt"`
@@ -50,6 +61,8 @@ type Ticket struct {
 	Survey      *Survey       `json:"survey,omitempty"`
 	History     []StatusEvent `json:"history"`
 	Comments    []Comment     `json:"comments,omitempty"`
+	// Swarm lists the experts working the ticket with its owner.
+	Swarm []string `json:"swarm"`
 
 	sentiment *float64
 }
@@ -63,8 +76,12 @@ type Survey struct {
 
 // StatusEvent is one step of the ticket's status history.
 type StatusEvent struct {
-	Status string    `json:"status"`
-	At     time.Time `json:"at"`
+	Status string `json:"status"`
+	Stage  string `json:"stage,omitempty"`
+	// Label names the stage as it was when the ticket entered it, also
+	// when the workflow model changed afterwards.
+	Label string    `json:"label,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 // Config is the tenant configuration used to compute SLA and XLA.
@@ -73,7 +90,11 @@ type Config struct {
 	Policy     sla.Policy
 	Weights    xla.Weights
 	Thresholds xla.Thresholds
+	// Mode is the workflow model: ModeITIL (default) or ModeSwarming.
+	Mode string
 }
+
+func (c Config) workflow(typ string) Workflow { return WorkflowFor(typ, c.Mode) }
 
 // Service is the ticket application service.
 type Service struct {
@@ -116,8 +137,11 @@ func (in *CreateInput) normalize() error {
 	if in.Type == "" {
 		in.Type = "incident"
 	}
-	if in.Type != "incident" && in.Type != "request" {
-		return ValidationError{"tipo non valido: usa incident o request"}
+	if in.Type == "service_request" {
+		in.Type = TypeRequest
+	}
+	if _, ok := typePrefix[in.Type]; !ok {
+		return ValidationError{"tipo non valido: usa incident, request, problem o change"}
 	}
 	if in.Priority == 0 {
 		in.Priority = 3
@@ -131,7 +155,7 @@ func (in *CreateInput) normalize() error {
 	return nil
 }
 
-const columns = `id, number, type, title, description, requester, category, priority, status, assignee,
+const columns = `id, number, type, title, description, requester, category, priority, status, stage, assignee,
 	reopened, sentiment, created_at, updated_at, resolved_at`
 
 func scan(row pgx.Row) (Ticket, error) {
@@ -139,15 +163,11 @@ func scan(row pgx.Row) (Ticket, error) {
 	var number int64
 	var sentiment *float32
 	err := row.Scan(&t.ID, &number, &t.Type, &t.Title, &t.Description, &t.Requester, &t.Category,
-		&t.Priority, &t.Status, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt)
+		&t.Priority, &t.Status, &t.Stage, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
-	prefix := "INC"
-	if t.Type == "request" {
-		prefix = "REQ"
-	}
-	t.Key = fmt.Sprintf("%s-%d", prefix, number)
+	t.Key = fmt.Sprintf("%s-%d", typePrefix[t.Type], number)
 	if sentiment != nil {
 		v := float64(*sentiment)
 		t.sentiment = &v
@@ -167,17 +187,19 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 	var t Ticket
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING `+columns,
-			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), s.Now()))
+		first := cfg.workflow(in.Type).Initial()
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, status, stage, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING `+columns,
+			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), first.Status, first.Key, s.Now()))
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ticket_status_events (tenant_id, ticket_id, status, at) VALUES ($1, $2, 'new', $3)`,
-			tenantID, t.ID, t.CreatedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO ticket_status_events (tenant_id, ticket_id, status, stage, at) VALUES ($1, $2, $3, $4, $5)`,
+			tenantID, t.ID, first.Status, first.Key, t.CreatedAt); err != nil {
 			return err
 		}
-		t.History = []StatusEvent{{"new", t.CreatedAt}}
+		t.History = []StatusEvent{{Status: first.Status, Stage: first.Key, At: t.CreatedAt}}
+		t.Swarm = []string{}
 		return db.Audit(ctx, tx, tenantID, actor, "ticket.created", "ticket", t.ID, map[string]any{"title": t.Title, "priority": t.Priority})
 	})
 	if err != nil {
@@ -227,8 +249,11 @@ func getTx(ctx context.Context, tx pgx.Tx, id string) (Ticket, error) {
 	return scan(tx.QueryRow(ctx, `SELECT `+columns+` FROM tickets WHERE id = $1`, id))
 }
 
-// UpdateInput changes status, priority or category.
+// UpdateInput changes the workflow stage, priority, category or owner.
+// Status is accepted for clients that only know the lifecycle: it moves the
+// ticket to the first stage the workflow allows with that status.
 type UpdateInput struct {
+	Stage    *string `json:"stage"`
 	Status   *string `json:"status"`
 	Priority *int    `json:"priority"`
 	Category *string `json:"category"`
@@ -255,6 +280,28 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		now := s.Now()
 		changes := map[string]any{}
+		wf := cfg.workflow(cur.Type)
+		from := currentStage(wf, cur)
+		var target *Stage
+		switch {
+		case in.Stage != nil && *in.Stage != from:
+			if !wf.Allows(from, *in.Stage) {
+				return errTransition(wf, from, *in.Stage)
+			}
+			next, _ := wf.Stage(*in.Stage)
+			target = &next
+		case in.Stage == nil && in.Status != nil && *in.Status != cur.Status:
+			next, ok := wf.ByStatus(from, *in.Status)
+			if !ok {
+				return ValidationError{fmt.Sprintf("il workflow %s non consente di passare a questo stato dalla fase %s", wf.Label, stageLabel(wf, from))}
+			}
+			target = &next
+		}
+		if target != nil && target.Swarm && cur.Assignee == "" && in.Assignee == nil {
+			// The swarm always has an owner: whoever sends the ticket there.
+			owner := actor
+			in.Assignee = &owner
+		}
 		if in.Priority != nil && *in.Priority != cur.Priority {
 			changes["priority"] = *in.Priority
 		}
@@ -264,17 +311,21 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		if in.Assignee != nil && strings.TrimSpace(*in.Assignee) != cur.Assignee {
 			changes["assignee"] = strings.TrimSpace(*in.Assignee)
 		}
-		if in.Status != nil && *in.Status != cur.Status {
-			changes["status"] = *in.Status
-			reopen := (cur.Status == "resolved" || cur.Status == "closed") && (*in.Status != "resolved" && *in.Status != "closed")
-			if _, err := tx.Exec(ctx, `UPDATE tickets SET status = $2,
+		if target != nil {
+			changes["stage"] = target.Key
+			if target.Status != cur.Status {
+				changes["status"] = target.Status
+			}
+			done := func(s string) bool { return s == "resolved" || s == "closed" }
+			reopen := done(cur.Status) && !done(target.Status)
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET status = $2, stage = $5,
 				resolved_at = CASE WHEN $2 IN ('resolved', 'closed') THEN coalesce(resolved_at, $3) ELSE NULL END,
 				reopened = reopened + CASE WHEN $4 THEN 1 ELSE 0 END
-				WHERE id = $1`, id, *in.Status, now, reopen); err != nil {
+				WHERE id = $1`, id, target.Status, now, reopen, target.Key); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO ticket_status_events (tenant_id, ticket_id, status, at) VALUES ($1, $2, $3, $4)`,
-				tenantID, id, *in.Status, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO ticket_status_events (tenant_id, ticket_id, status, stage, at) VALUES ($1, $2, $3, $4, $5)`,
+				tenantID, id, target.Status, target.Key, now); err != nil {
 				return err
 			}
 		}
@@ -285,6 +336,10 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		if a, ok := changes["assignee"]; ok {
 			if _, err := tx.Exec(ctx, `UPDATE tickets SET assignee = $2 WHERE id = $1`, id, a); err != nil {
+				return err
+			}
+			// The owner leads the swarm, so they are no longer listed in it.
+			if _, err := tx.Exec(ctx, `DELETE FROM ticket_swarm WHERE ticket_id = $1 AND member = $2`, id, a); err != nil {
 				return err
 			}
 		}
@@ -360,18 +415,34 @@ func (s *Service) loadDetails(ctx context.Context, tx pgx.Tx, ts []Ticket) error
 		idx[t.ID] = i
 		ids[i] = t.ID
 	}
-	rows, err := tx.Query(ctx, `SELECT ticket_id, status, at FROM ticket_status_events WHERE ticket_id = ANY($1::uuid[]) ORDER BY at, id`, ids)
+	rows, err := tx.Query(ctx, `SELECT ticket_id, status, coalesce(stage, ''), at FROM ticket_status_events WHERE ticket_id = ANY($1::uuid[]) ORDER BY at, id`, ids)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id string
 		var ev StatusEvent
-		if err := rows.Scan(&id, &ev.Status, &ev.At); err != nil {
+		if err := rows.Scan(&id, &ev.Status, &ev.Stage, &ev.At); err != nil {
 			rows.Close()
 			return err
 		}
 		ts[idx[id]].History = append(ts[idx[id]].History, ev)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows, err = tx.Query(ctx, `SELECT ticket_id, member FROM ticket_swarm WHERE ticket_id = ANY($1::uuid[]) ORDER BY added_at, member`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, m string
+		if err := rows.Scan(&id, &m); err != nil {
+			rows.Close()
+			return err
+		}
+		ts[idx[id]].Swarm = append(ts[idx[id]].Swarm, m)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -406,6 +477,14 @@ func (s *Service) loadDetails(ctx context.Context, tx pgx.Tx, ts []Ticket) error
 func (s *Service) decorate(t *Ticket, cfg Config) {
 	if t.History == nil {
 		t.History = []StatusEvent{}
+	}
+	if t.Swarm == nil {
+		t.Swarm = []string{}
+	}
+	wf := cfg.workflow(t.Type)
+	t.Stage = currentStage(wf, *t)
+	for i, ev := range t.History {
+		t.History[i].Label = historyLabel(t.Type, ev)
 	}
 	in := slaInput(cfg, t)
 	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
@@ -457,4 +536,34 @@ func looksLikeUUID(s string) bool {
 		}
 	}
 	return true
+}
+
+// currentStage is the ticket's stage in the workflow of the current mode:
+// stages of the other mode map through aliases, and a stage the workflow
+// does not know falls back to the first stage with the ticket's status.
+func currentStage(w Workflow, t Ticket) string {
+	if s, ok := w.Stage(t.Stage); ok && s.Status == t.Status {
+		return s.Key
+	}
+	return w.stageForStatus(t.Status)
+}
+
+// historyLabel names a past stage, looking it up in either model before
+// falling back to the stage its status implies.
+func historyLabel(typ string, ev StatusEvent) string {
+	for _, mode := range []string{ModeITIL, ModeSwarming} {
+		w := WorkflowFor(typ, mode)
+		for _, s := range w.Stages {
+			if s.Key == ev.Stage {
+				return s.Label
+			}
+		}
+	}
+	w := WorkflowFor(typ, ModeITIL)
+	return stageLabel(w, w.stageForStatus(ev.Status))
+}
+
+func stageLabel(w Workflow, key string) string {
+	s, _ := w.Stage(key)
+	return s.Label
 }

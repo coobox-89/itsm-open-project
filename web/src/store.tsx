@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, type Category, type Person, type Session, type Ticket } from "./api";
+import { api, type Category, type Person, type Session, type Stage, type Ticket, type Workflow, type Workflows } from "./api";
 
 type Toast = { id: number; text: string; tone: "ok" | "error" | "ai" };
 
@@ -8,6 +8,7 @@ interface Store {
   tickets: Ticket[] | null;
   categories: Category[];
   people: Person[];
+  workflows: Workflows | null;
   error: string;
   refresh: () => Promise<void>;
   refreshMeta: () => Promise<void>;
@@ -23,6 +24,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
+  const [workflows, setWorkflows] = useState<Workflows | null>(null);
   const [error, setError] = useState("");
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -37,9 +39,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [s, c] = await Promise.all([api.session(), api.categories()]);
+      const [s, c, w] = await Promise.all([api.session(), api.categories(), api.workflows()]);
       setSession(s);
       setCategories(c);
+      setWorkflows(w);
       // The directory is for the service desk; requesters do not see it.
       setPeople(s.user.role === "requester" ? [] : await api.people());
     } catch (e) {
@@ -65,7 +68,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ session, tickets, categories, people, error, refresh, refreshMeta, toast, toasts, setTicket }}>
+    <Ctx.Provider value={{ session, tickets, categories, people, workflows, error, refresh, refreshMeta, toast, toasts, setTicket }}>
       {children}
     </Ctx.Provider>
   );
@@ -76,5 +79,12 @@ export function useStore() {
   if (!s) throw new Error("StoreProvider missing");
   return s;
 }
+
+export const workflowOf = (ws: Workflows | null, type: string): Workflow | undefined => ws?.items.find((w) => w.type === type);
+
+export const stageOf = (ws: Workflows | null, t: Pick<Ticket, "type" | "stage">): Stage | undefined =>
+  workflowOf(ws, t.type)?.stages.find((s) => s.key === t.stage);
+
+export const typeLabel: Record<string, string> = { incident: "Incident", request: "Service request", problem: "Problem", change: "Change" };
 
 export const isOpen = (t: Ticket) => t.status !== "resolved" && t.status !== "closed";

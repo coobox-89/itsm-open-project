@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Clock, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserRound, Wand2, X } from "lucide-react";
-import { api, type Status, type Suggestion, type Ticket } from "./api";
+import { ArrowLeft, ArrowRight, Bot, Check, Clock, Crown, Hexagon, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
+import { api, type Person, type Suggestion, type Ticket, type Workflow } from "./api";
 import { go } from "./nav";
-import { useStore } from "./store";
+import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
   Avatar,
   Button,
@@ -21,11 +21,10 @@ import {
   xlaLabel,
 } from "./ui";
 
-const flow: Status[] = ["new", "in_progress", "pending", "resolved", "closed"];
 const xlaColor = { good: "var(--color-ok)", warning: "var(--color-risk)", critical: "var(--color-breach)", unknown: "#c4c9db" };
 
 export function TicketDetail({ id }: { id: string }) {
-  const { setTicket, toast, people, categories, session, refreshMeta } = useStore();
+  const { setTicket, toast, people, categories, session, refreshMeta, workflows } = useStore();
   const [t, setT] = useState<Ticket | null>(null);
   const [error, setError] = useState("");
 
@@ -52,6 +51,9 @@ export function TicketDetail({ id }: { id: string }) {
   const staff = session?.user.role !== "requester";
   const catColor = categories.find((c) => c.name === t.category)?.color ?? "#8a92b2";
   const slaPct = t.sla.state === "met" ? 100 : Math.min(100, t.sla.percent);
+  const wf = workflowOf(workflows, t.type);
+  const stage = stageOf(workflows, t);
+  const swarming = workflows?.mode === "swarming" && (t.type === "incident" || t.type === "request");
 
   return (
     <div className="space-y-5">
@@ -67,12 +69,12 @@ export function TicketDetail({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span className="tabular font-bold text-slate-600">{t.key}</span>
               <PriorityPill p={t.priority} />
-              <StatusPill s={t.status} />
+              <StatusPill s={t.status} label={stage?.label} />
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold" style={{ background: `${catColor}18`, color: catColor }}>
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: catColor }} />
                 {t.category}
               </span>
-              <span>{t.type === "incident" ? "Incidente" : "Richiesta"}</span>
+              <span className="font-semibold">{typeLabel[t.type]}</span>
             </div>
             <h1 className="mt-2 text-2xl font-extrabold tracking-tight [text-wrap:balance]">{t.title}</h1>
             <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
@@ -124,7 +126,7 @@ export function TicketDetail({ id }: { id: string }) {
               <p className="text-xs font-bold uppercase tracking-wider text-slate-400">La tua richiesta</p>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-slate-500">Stato</span>
-                <StatusPill s={t.status} />
+                <StatusPill s={t.status} label={stage?.label} />
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-slate-500">Priorità</span>
@@ -136,23 +138,18 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </Card>
           )}
+          {staff && wf && <WorkflowPanel ticket={t} wf={wf} mode={workflows?.mode ?? "itil"} onMove={(key, label) => run(api.update(t.id, { stage: key }), `Fase: ${label}`)} />}
+          {staff && swarming && (
+            <SwarmPanel
+              ticket={t}
+              me={session?.user.name ?? ""}
+              agents={agents}
+              onJoin={(m) => run(api.joinSwarm(t.id, m), `${m} è entrato nello sciame`)}
+              onLeave={(m) => run(api.leaveSwarm(t.id, m), `${m} è uscito dallo sciame`)}
+              onOwn={(m) => run(api.update(t.id, { assignee: m }), `${m} guida lo sciame`)}
+            />
+          )}
           {staff && <Card className="space-y-4 p-5">
-            <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Stato</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {flow.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => s !== t.status && run(api.update(t.id, { status: s }), `Stato: ${statusLabel[s]}`)}
-                    className={`rounded-xl px-2 py-2 text-xs font-bold transition ${
-                      s === t.status ? "bg-ink-950 text-white shadow-md" : "bg-canvas text-slate-600 hover:bg-slate-100 hover:text-ink-900"
-                    }`}
-                  >
-                    {statusLabel[s]}
-                  </button>
-                ))}
-              </div>
-            </div>
             <div>
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Priorità</p>
               <div className="grid grid-cols-4 gap-1.5">
@@ -176,7 +173,7 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </div>
             <label className="block">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">Assegnato a</span>
+              <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">{swarming ? "Owner dello sciame" : "Assegnato a"}</span>
               <div className="flex items-center gap-2">
                 {t.assignee ? <Avatar name={t.assignee} size={36} /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-canvas text-slate-400"><UserRound size={18} /></span>}
                 <select
@@ -224,7 +221,7 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </dl>
             {t.sla.dueAt && t.sla.state !== "met" && <p className="mt-3 text-xs text-slate-500">Scadenza {formatDate(t.sla.dueAt)}, orario lavorativo e festività escluse.</p>}
-            {t.status === "pending" && <p className="mt-2 text-xs font-semibold text-slate-500">Orologio fermo mentre si attende il richiedente.</p>}
+            {t.status === "pending" && <p className="mt-2 text-xs font-semibold text-slate-500">Orologio fermo: {stage?.label.toLowerCase() ?? "in attesa"}.</p>}
           </Card>
 
           <Card className="p-5">
@@ -320,10 +317,149 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
   );
 }
 
+function WorkflowPanel({ ticket, wf, mode, onMove }: { ticket: Ticket; wf: Workflow; mode: string; onMove: (key: string, label: string) => void }) {
+  const cur = wf.stages.find((s) => s.key === ticket.stage) ?? wf.stages[0]!;
+  const visited = new Set(ticket.history.map((h) => h.stage));
+  const next = cur.next.map((k) => wf.stages.find((s) => s.key === k)!).filter(Boolean);
+  const itil = ticket.type === "problem" || ticket.type === "change" || mode === "itil";
+  return (
+    <Card className="p-5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Workflow {wf.label}</p>
+        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${itil ? "bg-volt-50 text-volt-700" : "bg-amber-50 text-amber-700"}`}>
+          {itil ? "ITIL" : "Swarming"}
+        </span>
+      </div>
+      <ol className="mt-3 space-y-0.5" aria-label="Fasi del workflow">
+        {wf.stages.map((s) => {
+          const here = s.key === cur.key;
+          const done = !here && visited.has(s.key);
+          return (
+            <li
+              key={s.key}
+              aria-current={here ? "step" : undefined}
+              className={`flex items-center gap-2.5 rounded-lg px-2 py-1 text-xs ${here ? "bg-ink-950 font-bold text-white" : done ? "font-semibold text-slate-600" : "text-slate-400"}`}
+            >
+              <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full ${here ? "bg-flare-500" : done ? "bg-ok/15 text-ok" : "ring-1 ring-line"}`}>
+                {done && <Check size={10} strokeWidth={3} />}
+              </span>
+              {s.label}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-3 rounded-xl bg-canvas p-3 text-xs leading-5 text-slate-600">{cur.hint}</p>
+      {next.length > 0 ? (
+        <div className="mt-3 space-y-1.5">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Passa a</p>
+          {next.map((s, i) => (
+            <button
+              key={s.key}
+              onClick={() => onMove(s.key, s.label)}
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition ${
+                i === 0 ? "bg-volt-500 text-white shadow-md shadow-volt-500/25 hover:bg-volt-600" : "bg-canvas text-slate-700 hover:bg-slate-100 hover:text-ink-900"
+              }`}
+            >
+              {s.label}
+              <ArrowRight size={14} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-3 text-xs font-semibold text-slate-500">Fase finale: il workflow è concluso.</p>
+      )}
+    </Card>
+  );
+}
+
+function SwarmPanel({
+  ticket,
+  me,
+  agents,
+  onJoin,
+  onLeave,
+  onOwn,
+}: {
+  ticket: Ticket;
+  me: string;
+  agents: Person[];
+  onJoin: (member: string) => void;
+  onLeave: (member: string) => void;
+  onOwn: (member: string) => void;
+}) {
+  const done = ticket.status === "resolved" || ticket.status === "closed";
+  const inSwarm = (n: string) => n === ticket.assignee || ticket.swarm.includes(n);
+  const free = agents.filter((a) => !inSwarm(a.name));
+  return (
+    <Card className="relative overflow-hidden p-5">
+      <div className="flex items-center gap-2">
+        <Hexagon size={15} className="text-amber-500" />
+        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Sciame</p>
+      </div>
+      <p className="mt-1.5 text-xs leading-5 text-slate-500">Niente livelli: gli esperti lavorano insieme e l'owner guida fino alla risoluzione.</p>
+      <ul className="mt-3 space-y-1.5" aria-label="Membri dello sciame">
+        {ticket.assignee ? (
+          <li data-member className="flex items-center gap-2 text-sm">
+            <Avatar name={ticket.assignee} size={26} />
+            <span className="min-w-0 flex-1 truncate font-semibold">{ticket.assignee}</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+              <Crown size={11} /> Owner
+            </span>
+          </li>
+        ) : (
+          <li className="flex items-center justify-between gap-2 rounded-xl bg-amber-50/70 p-2 text-xs text-amber-900">
+            <span>Lo sciame non ha ancora un owner.</span>
+            {me && !done && (
+              <button onClick={() => onOwn(me)} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2 py-1 font-bold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100">
+                <Crown size={12} /> Guida tu
+              </button>
+            )}
+          </li>
+        )}
+        {ticket.swarm.map((m) => (
+          <li key={m} data-member className="flex items-center gap-2 text-sm">
+            <Avatar name={m} size={26} />
+            <span className="min-w-0 flex-1 truncate">{m}</span>
+            <button onClick={() => onLeave(m)} aria-label={`Togli ${m} dallo sciame`} className="rounded-full p-1 text-slate-400 hover:bg-canvas hover:text-ink-900">
+              <X size={13} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!done && (
+        <div className="mt-3 space-y-2">
+          {me && !inSwarm(me) && (
+            <button onClick={() => onJoin(me)} className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-white shadow-md shadow-amber-500/25 hover:bg-amber-600">
+              <UserPlus size={14} /> Unisciti allo sciame
+            </button>
+          )}
+          {free.length > 0 && (
+            <select
+              value=""
+              onChange={(e) => e.target.value && onJoin(e.target.value)}
+              aria-label="Coinvolgi un esperto"
+              className={inputClass}
+            >
+              <option value="">Coinvolgi un esperto…</option>
+              {free.map((a) => (
+                <option key={a.id} value={a.name}>
+                  {a.name}
+                  {a.skills?.length ? ` · ${a.skills.slice(0, 3).join(", ")}` : a.team ? ` · ${a.team}` : ""}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Activity({ ticket }: { ticket: Ticket }) {
+  const stageName = (h: Ticket["history"][number]) => h.label || statusLabel[h.status];
   type Item = { at: string; kind: "status" | "reply" | "note"; title: string; body?: string; author?: string };
   const items: Item[] = [
-    ...ticket.history.map<Item>((h, i) => ({ at: h.at, kind: "status", title: i === 0 ? "Ticket aperto" : `Stato: ${statusLabel[h.status]}` })),
+    ...ticket.history.map<Item>((h, i) => ({ at: h.at, kind: "status", title: i === 0 ? "Ticket aperto" : `Fase: ${stageName(h)}` })),
     ...(ticket.comments ?? []).map<Item>((c) => ({
       at: c.createdAt,
       kind: c.kind,

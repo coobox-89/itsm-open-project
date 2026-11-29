@@ -124,11 +124,15 @@ func TestRolesOnEveryAPI(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{"PATCH", "/api/v1/tickets/" + mineID}, {"POST", "/api/v1/tickets/" + mineID + "/suggestions"},
+		{"POST", "/api/v1/tickets/" + mineID + "/swarm"},
 		{"GET", "/api/v1/people"}, {"GET", "/api/v1/admin/settings"}, {"GET", "/api/v1/admin/audit"},
 	} {
 		if code, _ := do(t, h, req, c.method, c.path, map[string]any{}); code != 403 {
 			t.Errorf("requester %s %s: %d, want 403", c.method, c.path, code)
 		}
+	}
+	if code, _ := do(t, h, req, "POST", "/api/v1/tickets", map[string]any{"type": "change", "title": "Cambio firewall"}); code != 403 {
+		t.Fatalf("requester opened a change: %d", code)
 	}
 	if code, _ := do(t, h, req, "POST", "/api/v1/tickets/"+mineID+"/comments", map[string]any{"kind": "note", "body": "x"}); code != 403 {
 		t.Fatalf("requester note: %d", code)
