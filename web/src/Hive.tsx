@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type RefObject } from "react";
 
 /* Background honeycomb, built around the sign-in card: small cells grow
    outwards from the card's edges, dense on the right of the page and thinning
-   towards the mascot, never under the card itself so the form stays easy to
-   read. Cells take the colours of the page gradient (blue, violet, magenta,
+   towards the mascot, with a wavy rim around the card and only a few faint cells
+   behind its glass edge, so the form stays easy to read. Cells take the colours of the page gradient (blue, violet, magenta,
    orange), each with a little light and depth. Drawn in screen pixels. */
 
 const R = 21, GAP = 2.5;
@@ -69,14 +69,23 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     const c = card ?? { l: W * 0.62, t: H * 0.15, r: W * 0.9, b: H * 0.85 };
     const narrow = W < 1024;
     const out: { x: number; y: number; fill: string; o: number; d: number; pulse: boolean; lit: number }[] = [];
+    const ghosts: { x: number; y: number; d: number }[] = [];
     for (let row = -1; row * R * 1.5 < H + R; row++) {
       for (let col = -1; col * cw < W + cw; col++) {
         const x = col * cw + (row % 2 ? cw / 2 : 0), y = row * R * 1.5;
         // Distance from the card's edge (0 on the border, negative inside).
         const dx = Math.max(c.l - x, 0, x - c.r), dy = Math.max(c.t - y, 0, y - c.b);
-        const inside = x > c.l - R && x < c.r + R && y > c.t - R && y < c.b + R;
-        if (inside) continue;
         const dist = Math.hypot(dx, dy);
+        const sd = dist > 0 ? dist : -Math.min(x - c.l, c.r - x, y - c.t, c.b - y);
+        // An organic, wavy rim instead of a rectangle: the hive reaches the card
+        // in places and keeps away elsewhere.
+        const n = 0.5 + 0.5 * (Math.sin(x / 53 + y / 71) * 0.6 + Math.sin(x / 23 - y / 31) * 0.4);
+        const rim = -6 + n * 52;
+        if (sd < rim) {
+          // A few faint cells behind the glass near its edge, never across the fields.
+          if (sd > -46 && rnd() < 0.3) ghosts.push({ x, y, d: 0.3 + rnd() * 0.5 });
+          continue;
+        }
         // Solid to the right of the card's left edge, scattered beyond a wavy frontier.
         const reach = narrow ? 150 : 260 + Math.sin(y / 90) * 50 + Math.sin(y / 37) * 22;
         const left = x < c.l ? c.l - x : 0;
@@ -97,6 +106,11 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
           lit,
         });
       }
+    }
+    for (const g of ghosts) {
+      const lit = rnd();
+      const [r, gg, b] = mix(0.12 + (g.y / H) * 0.62 + ((W - g.x) / W) * 0.2);
+      out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, d: g.d, pulse: false, lit: lit * 0.3 });
     }
     return out;
   }, [box]);
