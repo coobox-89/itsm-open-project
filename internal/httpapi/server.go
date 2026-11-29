@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/coobox-89/itsm-open-project/internal/admin"
+	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
@@ -25,10 +26,9 @@ type Options struct {
 	Admin   *admin.Service
 	// AIProvider and AIModel describe the configured provider, shown read-only in the console.
 	AIProvider, AIModel string
-	// DevTenantID enables the development login: every request runs as this
-	// tenant. Real authentication (OIDC) replaces it in the next slice.
-	DevTenantID string
-	AIEnabled   bool
+	// Auth signs people in; nil leaves every API closed.
+	Auth      *auth.Service
+	AIEnabled bool
 	// Web holds the built single-page app; nil serves the API only.
 	Web fs.FS
 }
@@ -46,20 +46,37 @@ func New(o Options) http.Handler {
 	h := &handlers{o: o}
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(middleware.AllowContentType("application/json"))
-		r.Get("/session", h.session)
+		r.Get("/auth/providers", h.authProviders)
 		r.Group(func(r chi.Router) {
-			r.Use(h.tenant)
+			r.Use(newLimiter(20, time.Minute).middleware)
+			r.Post("/auth/register", h.register)
+			r.Post("/auth/login", h.login)
+			r.Post("/auth/demo", h.demoLogin)
+			r.Get("/auth/oauth/{provider}/start", h.oauthStart)
+			r.Get("/auth/oauth/{provider}/callback", h.oauthCallback)
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(h.authn)
+			r.Get("/auth/me", h.me)
+			r.Post("/auth/logout", h.logout)
+			r.Post("/auth/switch", h.switchWorkspace)
+			r.Get("/session", h.session)
+			r.Get("/categories", h.listCategories)
+			// Requesters reach these too, limited to their own tickets.
 			r.Get("/tickets", h.listTickets)
 			r.Post("/tickets", h.createTicket)
 			r.Get("/tickets/{id}", h.getTicket)
-			r.Patch("/tickets/{id}", h.updateTicket)
-			r.Post("/tickets/{id}/suggestions", h.suggest)
 			r.Post("/tickets/{id}/survey", h.survey)
 			r.Post("/tickets/{id}/comments", h.comment)
-			r.Post("/ai-interactions/{id}/decision", h.decide)
-			r.Get("/categories", h.listCategories)
-			r.Get("/people", h.listPeople)
+			r.Group(func(r chi.Router) {
+				r.Use(require(auth.RoleAgent))
+				r.Patch("/tickets/{id}", h.updateTicket)
+				r.Post("/tickets/{id}/suggestions", h.suggest)
+				r.Post("/ai-interactions/{id}/decision", h.decide)
+				r.Get("/people", h.listPeople)
+			})
 			r.Route("/admin", func(r chi.Router) {
+				r.Use(require(auth.RoleAdmin))
 				r.Get("/ai/providers", h.aiProviders)
 				r.Get("/ai/connections", h.aiConnections)
 				r.Post("/ai/connections", h.saveAIConnection)
@@ -114,32 +131,21 @@ func spa(web fs.FS) http.Handler {
 	})
 }
 
-type ctxKey struct{}
-
 type handlers struct{ o Options }
 
-func (h *handlers) tenant(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.o.DevTenantID == "" {
-			writeError(w, http.StatusUnauthorized, "autenticazione non configurata")
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(withTenant(r.Context(), h.o.DevTenantID)))
-	})
-}
-
 func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
 	org := ""
 	assistant, autoSuggest := true, false
-	if h.o.DevTenantID != "" && h.o.Admin != nil {
-		if s, err := h.o.Admin.Settings(r.Context(), h.o.DevTenantID); err == nil {
+	if h.o.Admin != nil {
+		if s, err := h.o.Admin.Settings(r.Context(), p.TenantID); err == nil {
 			org, assistant, autoSuggest = s.Organization, s.Assistant.Enabled, s.Assistant.SuggestOnNew
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated":    h.o.DevTenantID != "",
-		"devMode":          h.o.DevTenantID != "",
-		"user":             map[string]string{"name": "Giulia Ferri", "role": "admin"},
+		"authenticated":    true,
+		"devMode":          p.Demo,
+		"user":             map[string]string{"id": p.UserID, "name": p.Name, "email": p.Email, "role": p.Role},
 		"organization":     org,
 		"aiEnabled":        h.aiEnabled(r),
 		"assistantEnabled": assistant,
@@ -149,7 +155,14 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ts, err := h.o.Tickets.List(r.Context(), tenantFrom(r), limit)
+	p := principal(r)
+	var ts []ticket.Ticket
+	var err error
+	if p.Can(auth.RoleAgent) {
+		ts, err = h.o.Tickets.List(r.Context(), p.TenantID, limit)
+	} else {
+		ts, err = h.o.Tickets.ListByRequester(r.Context(), p.TenantID, limit, p.Name, p.Email)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -165,6 +178,10 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if p := principal(r); !p.Can(auth.RoleAgent) {
+		// Requesters open tickets for themselves and cannot assign them.
+		in.Requester, in.Assignee = p.Name, ""
+	}
 	t, err := h.o.Tickets.Create(r.Context(), tenantFrom(r), actor(r), in)
 	if err != nil {
 		fail(w, r, err)
@@ -174,12 +191,11 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) getTicket(w http.ResponseWriter, r *http.Request) {
-	t, err := h.o.Tickets.Get(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, r, err)
+	t, ok := h.visibleTicket(w, r)
+	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	writeJSON(w, http.StatusOK, forRole(principal(r), t))
 }
 
 func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
@@ -215,12 +231,15 @@ func (h *handlers) survey(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if _, ok := h.visibleTicket(w, r); !ok {
+		return
+	}
 	t, err := h.o.Tickets.SubmitSurvey(r.Context(), tenantFrom(r), chi.URLParam(r, "id"), in)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	writeJSON(w, http.StatusOK, forRole(principal(r), t))
 }
 
 func (h *handlers) comment(w http.ResponseWriter, r *http.Request) {
@@ -228,12 +247,21 @@ func (h *handlers) comment(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if !principal(r).Can(auth.RoleAgent) {
+		if in.Kind == "note" {
+			writeError(w, http.StatusForbidden, "le note interne sono riservate agli agenti")
+			return
+		}
+		if _, ok := h.visibleTicket(w, r); !ok {
+			return
+		}
+	}
 	t, err := h.o.Tickets.AddComment(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, t)
+	writeJSON(w, http.StatusCreated, forRole(principal(r), t))
 }
 
 func (h *handlers) decide(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +278,34 @@ func (h *handlers) decide(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func actor(*http.Request) string { return "Giulia Ferri" }
+// visibleTicket loads the ticket in the URL; a requester sees only their own
+// (anything else answers 404, so ids of other people's tickets are not confirmed).
+func (h *handlers) visibleTicket(w http.ResponseWriter, r *http.Request) (ticket.Ticket, bool) {
+	t, err := h.o.Tickets.Get(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
+	if err == nil && !principal(r).Can(auth.RoleAgent) && !owns(principal(r), t.Requester) {
+		err = ticket.ErrNotFound
+	}
+	if err != nil {
+		fail(w, r, err)
+		return ticket.Ticket{}, false
+	}
+	return t, true
+}
+
+// forRole hides internal notes from requesters.
+func forRole(p auth.Principal, t ticket.Ticket) ticket.Ticket {
+	if p.Can(auth.RoleAgent) || t.Comments == nil {
+		return t
+	}
+	public := []ticket.Comment{}
+	for _, c := range t.Comments {
+		if c.Kind != "note" {
+			public = append(public, c)
+		}
+	}
+	t.Comments = public
+	return t
+}
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))

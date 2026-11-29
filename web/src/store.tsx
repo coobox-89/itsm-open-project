@@ -37,10 +37,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [s, c, p] = await Promise.all([api.session(), api.categories(), api.people()]);
+      const [s, c] = await Promise.all([api.session(), api.categories()]);
       setSession(s);
       setCategories(c);
-      setPeople(p);
+      // The directory is for the service desk; requesters do not see it.
+      setPeople(s.user.role === "requester" ? [] : await api.people());
     } catch (e) {
       setError((e as Error).message);
     }

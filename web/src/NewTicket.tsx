@@ -6,7 +6,8 @@ import { useStore } from "./store";
 import { Button, Card, inputClass } from "./ui";
 
 export function NewTicket() {
-  const { categories, people, setTicket, toast, refreshMeta } = useStore();
+  const { categories, people, setTicket, toast, refreshMeta, session } = useStore();
+  const staff = session?.user.role !== "requester";
   const [form, setForm] = useState({ type: "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
   const [busy, setBusy] = useState(false);
 
@@ -73,7 +74,7 @@ export function NewTicket() {
           <textarea rows={5} placeholder="Cosa succede, da quando, chi è coinvolto…" className={`${inputClass} mt-1.5`} value={form.description} onChange={set("description")} />
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm font-semibold">
+          {staff && <label className="block text-sm font-semibold">
             Richiedente
             <input list="requesters" className={`${inputClass} mt-1.5`} value={form.requester} onChange={set("requester")} />
             <datalist id="requesters">
@@ -81,7 +82,7 @@ export function NewTicket() {
                 <option key={p.id} value={p.name} />
               ))}
             </datalist>
-          </label>
+          </label>}
           <label className="block text-sm font-semibold">
             Categoria
             <select className={`${inputClass} mt-1.5`} value={form.category} onChange={set("category")}>
@@ -102,7 +103,7 @@ export function NewTicket() {
               <option value={4}>P4 · Bassa</option>
             </select>
           </label>
-          <label className="block text-sm font-semibold">
+          {staff && <label className="block text-sm font-semibold">
             Assegna a
             <select className={`${inputClass} mt-1.5`} value={form.assignee} onChange={set("assignee")}>
               <option value="">Nessuno per ora</option>
@@ -114,7 +115,7 @@ export function NewTicket() {
                   </option>
                 ))}
             </select>
-          </label>
+          </label>}
         </div>
       </Card>
       <div className="flex items-center justify-between gap-3">
