@@ -100,8 +100,7 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
           x, y,
           fill: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
           o: 0.5 + Math.min(1, depth) * 0.25 + lit * 0.2,
-          // The hive builds outwards from the card.
-          d: dist / 520 + rnd() * 0.18,
+          d: 0, // set below
           pulse: rnd() < 0.08,
           lit,
         });
@@ -112,6 +111,13 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
       const [r, gg, b] = mix(0.12 + (g.y / H) * 0.62 + ((W - g.x) / W) * 0.2);
       out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, d: g.d, pulse: false, lit: lit * 0.3 });
     }
+    // Build-up from right to left that speeds up: a few single cells first,
+    // then more and more at once until the whole structure is in place.
+    const order = out.map((o, i) => ({ i, k: Math.min(o.x, W - cw) + (rnd() - 0.5) * 160 })).sort((a, b) => b.k - a.k);
+    const N = order.length, FIRST = 6;
+    order.forEach(({ i }, rank) => {
+      out[i].d = rank < FIRST ? 0.1 + rank * 0.1 : 0.1 + FIRST * 0.1 + 1.1 * Math.pow((rank - FIRST) / Math.max(1, N - FIRST), 0.45);
+    });
     return out;
   }, [box]);
 

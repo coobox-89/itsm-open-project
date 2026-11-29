@@ -129,14 +129,15 @@ body {
   mask-image: radial-gradient(70% 75% at 30% 55%, #000 0%, transparent 78%);
 }
 .hive-cell {
-  animation: hive-grow 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: hive-grow 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
 }
 .hive-pulse {
   opacity: 0;
   animation: hex-pulse 5.5s ease-in-out infinite;
 }
 @keyframes hive-grow {
-  from { opacity: 0; transform: scale(0.2); }
+  from { opacity: 0; transform: translateX(28px) scale(0.3) rotate(-30deg); }
+  60% { opacity: 1; }
   to { opacity: 1; transform: none; }
 }
 .glass {
