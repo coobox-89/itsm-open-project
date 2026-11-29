@@ -131,8 +131,8 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
               <span className="text-xl font-extrabold tracking-[0.32em]">ALVEO</span>
             </div>
             <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl lg:text-[2.75rem] xl:text-5xl">
-              Il service desk che{" "}
-              <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">lavora come un alveare</span>.
+              Il problema arriva.
+              <span className="block w-fit bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">Lo sciame risolve<span className="text-white">.</span></span>
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
               Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
    Kept light on purpose: one static canvas, drawn once (and again only when
    the layout changes). No DOM node per cell, no filters, no animation. */
 
-const R = 24, GAP = 2.5;
+const R = 21, GAP = 2.5;
 const STOPS: [number, [number, number, number]][] = [
   [0, [61, 90, 254]],
   [0.35, [122, 90, 248]],
@@ -74,7 +74,7 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     const cw = Math.sqrt(3) * R;
     const c = card ?? { l: W * 0.62, t: H * 0.15, r: W * 0.9, b: H * 0.85 };
     const narrow = W < 1024;
-    const out: { x: number; y: number; fill: string; o: number; lit: number }[] = [];
+    const out: { x: number; y: number; fill: string; o: number; lit: number; glow?: string }[] = [];
     const ghosts: { x: number; y: number }[] = [];
     for (let row = -1; row * R * 1.5 < H + R; row++) {
       for (let col = -1; col * cw < W + cw; col++) {
@@ -89,14 +89,14 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
         const rim = -6 + n * 52;
         if (sd < rim) {
           // A few faint cells behind the glass near its edge, never across the fields.
-          if (sd > -46 && rnd() < 0.2) ghosts.push({ x, y });
+          if (sd > -46 && rnd() < 0.3) ghosts.push({ x, y });
           continue;
         }
         // Solid to the right of the card's left edge, scattered beyond a wavy frontier.
         const reach = narrow ? 150 : 260 + Math.sin(y / 90) * 50 + Math.sin(y / 37) * 22;
         const left = x < c.l ? c.l - x : 0;
         const depth = narrow ? 1 - dist / reach : 1 - left / reach;
-        const keep = depth > 0.6 ? rnd() > 0.22 : depth > 0 ? rnd() < depth * 1.1 : false;
+        const keep = depth > 0.55 ? rnd() > 0.05 : depth > 0 ? rnd() < depth * 1.4 : false;
         if (!keep) continue;
         const t = 0.12 + (y / H) * 0.62 + ((W - x) / W) * 0.2 + (rnd() - 0.5) * 0.14;
         const [r, g, b] = mix(t);
@@ -107,6 +107,8 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
           fill: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
           o: 0.5 + Math.min(1, depth) * 0.25 + lit * 0.2,
           lit,
+          // A few cells lit from within, as in a living hive (drawn once, not animated).
+          glow: rnd() < 0.08 ? `rgb(${Math.min(255, r * 1.6)},${Math.min(255, g * 1.6)},${Math.min(255, b * 1.6)})` : undefined,
         });
       }
     }
@@ -143,6 +145,17 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
       ctx.globalAlpha = 0.06 + c.lit * 0.14;
       ctx.stroke(rim);
     }
+    // Lit cells on top, with a soft halo.
+    ctx.globalAlpha = 0.6;
+    ctx.shadowBlur = 14 * dpr;
+    for (const c of cells) {
+      if (!c.glow) continue;
+      ctx.setTransform(dpr, 0, 0, dpr, c.x * dpr, c.y * dpr);
+      ctx.shadowColor = c.glow;
+      ctx.fillStyle = c.glow;
+      ctx.fill(inner);
+    }
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }, [cells, box.w, box.h]);
 
