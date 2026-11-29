@@ -27,6 +27,7 @@ func TestValidateRejects(t *testing.T) {
 		"targets not ordered":    func(s *Settings) { s.SLA.P1 = s.SLA.P4 + 60 },
 		"weights all zero":       func(s *Settings) { s.XLA.CSAT, s.XLA.CES, s.XLA.Sentiment = 0, 0, 0 },
 		"thresholds inverted":    func(s *Settings) { s.XLA.Warning = 90 },
+		"unknown workflow":       func(s *Settings) { s.Workflow = "kanban" },
 	}
 	for name, mutate := range cases {
 		s := Defaults()

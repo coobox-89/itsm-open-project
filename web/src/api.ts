@@ -2,23 +2,46 @@ export type SLAState = "ok" | "at_risk" | "breached" | "paused" | "met";
 export type XLABand = "good" | "warning" | "critical" | "unknown";
 export type Status = "new" | "in_progress" | "pending" | "resolved" | "closed";
 export type Role = "admin" | "agent" | "requester";
+export type TicketType = "incident" | "request" | "problem" | "change";
+export type WorkflowMode = "itil" | "swarming";
+
+export interface Stage {
+  key: string;
+  label: string;
+  status: Status;
+  hint: string;
+  next: string[];
+  swarm?: boolean;
+}
+export interface Workflow {
+  type: TicketType;
+  label: string;
+  prefix: string;
+  stages: Stage[];
+}
+export interface Workflows {
+  mode: WorkflowMode;
+  items: Workflow[];
+}
 
 export interface Ticket {
   id: string;
   key: string;
-  type: "incident" | "request";
+  type: TicketType;
   title: string;
   description: string;
   requester: string;
   category: string;
   priority: number;
   status: Status;
+  stage: string;
+  swarm: string[];
   assignee: string;
   reopened: number;
   createdAt: string;
   updatedAt: string;
   resolvedAt?: string;
-  history: { status: Status; at: string }[];
+  history: { status: Status; stage?: string; label?: string; at: string }[];
   comments?: Comment[];
   sla: {
     state: SLAState;
@@ -98,6 +121,7 @@ export interface Settings {
   sla: { p1: number; p2: number; p3: number; p4: number };
   xla: { csat: number; ces: number; sentiment: number; reopenPenalty: number; good: number; warning: number };
   assistant: { enabled: boolean; redaction: boolean; humanReview: boolean; suggestOnNew: boolean };
+  workflow: WorkflowMode;
   updatedAt?: string;
 }
 
@@ -294,6 +318,7 @@ export type ListView = "open" | "attention" | "at_risk" | "breached" | "unassign
 export type ListSort = "recent" | "oldest" | "updated" | "priority";
 export interface ListQuery {
   view?: ListView;
+  type?: TicketType | "";
   q?: string;
   sort?: ListSort;
   offset?: number;
@@ -310,6 +335,7 @@ export interface SavedView {
   id: string;
   name: string;
   view: ListView;
+  type: TicketType | "";
   q: string;
   sort: ListSort;
   createdAt: string;
@@ -338,13 +364,16 @@ export const api = {
   list: () => call<TicketPage>("GET", "/tickets?view=all&limit=200").then((r) => r.items),
   page: (q: ListQuery) => call<TicketPage>("GET", `/tickets?${qs(q)}`),
   views: () => call<Items<SavedView>>("GET", "/views").then((r) => r.items),
-  saveView: (v: Pick<SavedView, "name" | "view" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
+  saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
   deleteView: (id: string) => call<void>("DELETE", `/views/${id}`),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
   create: (t: { type: string; title: string; description: string; requester: string; category?: string; priority?: number; assignee?: string }) =>
     call<Ticket>("POST", "/tickets", t),
-  update: (id: string, u: { status?: Status; priority?: number; category?: string; assignee?: string }) =>
+  update: (id: string, u: { stage?: string; status?: Status; priority?: number; category?: string; assignee?: string }) =>
     call<Ticket>("PATCH", `/tickets/${id}`, u),
+  workflows: (preview?: WorkflowMode) => call<Workflows>("GET", `/workflows${preview ? `?preview=${preview}` : ""}`),
+  joinSwarm: (id: string, member: string) => call<Ticket>("POST", `/tickets/${id}/swarm`, { member }),
+  leaveSwarm: (id: string, member: string) => call<Ticket>("DELETE", `/tickets/${id}/swarm?member=${encodeURIComponent(member)}`),
   suggest: (id: string) => call<Suggestion>("POST", `/tickets/${id}/suggestions`),
   decide: (interactionId: string, decision: "accepted" | "edited" | "discarded") =>
     call<void>("POST", `/ai-interactions/${interactionId}/decision`, { decision }),

@@ -23,6 +23,9 @@ type Comment struct {
 type CommentInput struct {
 	Kind string `json:"kind"`
 	Body string `json:"body"`
+	// FromRequester marks a message written by the requester: it never
+	// moves the ticket along its workflow.
+	FromRequester bool `json:"-"`
 }
 
 // AddComment stores a reply or a note. The first reply to a new ticket
@@ -57,7 +60,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 	if err != nil {
 		return Ticket{}, err
 	}
-	if in.Kind == "reply" && status == "new" {
+	if in.Kind == "reply" && status == "new" && !in.FromRequester {
 		next := "in_progress"
 		if _, err := s.Update(ctx, tenantID, actor, id, UpdateInput{Status: &next}); err != nil {
 			return Ticket{}, err

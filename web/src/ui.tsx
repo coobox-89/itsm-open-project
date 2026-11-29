@@ -88,8 +88,8 @@ export function Pill({ children, className = "" }: { children: ReactNode; classN
   );
 }
 
-export function StatusPill({ s }: { s: Status }) {
-  return <Pill className={statusTone[s]}>{statusLabel[s]}</Pill>;
+export function StatusPill({ s, label }: { s: Status; label?: string }) {
+  return <Pill className={statusTone[s]}>{label || statusLabel[s]}</Pill>;
 }
 
 export function PriorityPill({ p }: { p: number }) {

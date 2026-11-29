@@ -30,7 +30,9 @@ var Sorts = map[string]string{
 
 // Query selects one page of the ticket list.
 type Query struct {
-	View   string
+	View string
+	// Type, when set, limits the list to one ticket type.
+	Type   string
 	Q      string
 	Sort   string
 	Offset int
@@ -61,6 +63,12 @@ func (q *Query) Normalize() error {
 	}
 	if !ok {
 		return ValidationError{"vista non valida"}
+	}
+	if q.Type == "service_request" {
+		q.Type = TypeRequest
+	}
+	if _, ok := typePrefix[q.Type]; q.Type != "" && !ok {
+		return ValidationError{"tipo non valido"}
 	}
 	if q.Sort == "" {
 		q.Sort = "recent"
@@ -93,6 +101,9 @@ func (q Query) where() (string, []any) {
 	}
 	if q.Requesters != nil {
 		conds = append(conds, "lower(trim(t.requester)) = ANY("+add(q.Requesters)+"::text[])")
+	}
+	if q.Type != "" {
+		conds = append(conds, "t.type = "+add(q.Type))
 	}
 	for i, term := range strings.Fields(fold(q.Q)) {
 		if i == 8 {

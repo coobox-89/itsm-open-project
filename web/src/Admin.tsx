@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bot, Building2, Clock, HeartHandshake, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users } from "lucide-react";
-import { api, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo } from "./api";
+import { ArrowRight, Bot, Building2, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
+import { api, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
 import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger } from "./ui";
@@ -9,6 +9,7 @@ const tabs = [
   { id: "generale", label: "Organizzazione", icon: Building2 },
   { id: "sla", label: "Orari e SLA", icon: Clock },
   { id: "xla", label: "Esperienza (XLA)", icon: HeartHandshake },
+  { id: "workflow", label: "Workflow ticket", icon: WorkflowIcon },
   { id: "categorie", label: "Categorie", icon: Tags },
   { id: "persone", label: "Persone e ruoli", icon: Users },
   { id: "assistente", label: "Assistente AI", icon: Bot },
@@ -47,7 +48,7 @@ export function Admin({ tab = "generale" }: { tab?: string }) {
   };
 
   const current = tabs.find((t) => t.id === tab) ?? tabs[0]!;
-  const usesSettings = ["generale", "sla", "xla", "assistente"].includes(current.id);
+  const usesSettings = ["generale", "sla", "xla", "workflow", "assistente"].includes(current.id);
 
   return (
     <div className="space-y-5">
@@ -83,6 +84,7 @@ export function Admin({ tab = "generale" }: { tab?: string }) {
           {settings && current.id === "generale" && <General s={settings} set={setSettings} />}
           {settings && current.id === "sla" && <Hours s={settings} set={setSettings} />}
           {settings && current.id === "xla" && <Experience s={settings} set={setSettings} />}
+          {settings && current.id === "workflow" && <WorkflowSettings s={settings} set={setSettings} />}
           {settings && current.id === "assistente" && <Assistant s={settings} set={setSettings} />}
           {current.id === "categorie" && <Categories />}
           {current.id === "persone" && <People />}
@@ -172,6 +174,91 @@ function General({ s, set }: Edit) {
             </div>
           ))}
         </dl>
+      </Section>
+    </>
+  );
+}
+
+const modes = [
+  {
+    id: "itil",
+    label: "ITIL base",
+    icon: Layers,
+    hint: "Incident e service request passano dal primo livello al secondo con escalation funzionale.",
+  },
+  {
+    id: "swarming",
+    label: "Swarming",
+    icon: Hexagon,
+    hint: "Niente livelli: il ticket va subito a uno sciame di esperti guidato da un owner.",
+  },
+] as const;
+
+function WorkflowSettings({ s, set }: Edit) {
+  const [preview, setPreview] = useState<Workflows | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.workflows(s.workflow).then((w) => live && setPreview(w)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [s.workflow]);
+  return (
+    <>
+      <Section title="Modello di lavoro" hint="Vale per incident e service request. Problem e change seguono sempre ITIL. I ticket aperti continuano dalla fase equivalente.">
+        <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Modello di workflow">
+          {modes.map((m) => {
+            const on = s.workflow === m.id;
+            const Icon = m.icon;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => set({ ...s, workflow: m.id })}
+                className={`flex items-start gap-3 rounded-2xl p-4 text-left transition ${on ? "bg-white ring-2 ring-ink-950 shadow-[0_18px_40px_-22px_rgb(14_19_36/0.45)]" : "bg-canvas ring-1 ring-line hover:bg-white"}`}
+              >
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white ${m.id === "itil" ? "bg-volt-500" : "bg-amber-500"} ${on ? "" : "opacity-60"}`}>
+                  <Icon size={19} />
+                </span>
+                <span>
+                  <span className="block font-bold">{m.label}</span>
+                  <span className="text-xs leading-5 text-slate-500">{m.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+      <Section title="Workflow preconfigurati" hint="Le fasi e i passaggi consentiti: il server rifiuta ogni passaggio non previsto." i={1}>
+        {!preview ? (
+          <div className="ai-shimmer h-40 rounded-xl" />
+        ) : (
+          <div className="space-y-5">
+            {preview.items.map((w) => (
+              <div key={w.type}>
+                <p className="text-sm font-bold">
+                  {w.label} <span className="tabular text-xs font-semibold text-slate-400">{w.prefix}</span>
+                </p>
+                <ol className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {w.stages.map((st, i) => (
+                    <li key={st.key} className="flex items-center gap-1.5" title={st.hint}>
+                      {i > 0 && (st.key === "rejected" ? <span className="px-0.5 text-[11px] font-semibold text-slate-400">oppure</span> : <ArrowRight size={12} className="text-slate-300" />)}
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          st.swarm ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200" : st.status === "pending" ? "bg-slate-100 text-slate-600" : st.status === "resolved" || st.status === "closed" ? "bg-emerald-50 text-emerald-700" : "bg-canvas text-slate-700 ring-1 ring-line"
+                        }`}
+                      >
+                        {st.label}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </div>
+        )}
       </Section>
     </>
   );
