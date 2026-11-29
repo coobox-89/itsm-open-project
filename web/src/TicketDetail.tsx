@@ -49,6 +49,7 @@ export function TicketDetail({ id }: { id: string }) {
   if (!t) return <div className="ai-shimmer h-96 rounded-3xl" />;
 
   const agents = people.filter((p) => p.role !== "requester" && p.active);
+  const staff = session?.user.role !== "requester";
   const catColor = categories.find((c) => c.name === t.category)?.color ?? "#8a92b2";
   const slaPct = t.sla.state === "met" ? 100 : Math.min(100, t.sla.percent);
 
@@ -104,7 +105,7 @@ export function TicketDetail({ id }: { id: string }) {
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
           </Card>
 
-          {session?.assistantEnabled !== false && (
+          {staff && session?.assistantEnabled !== false && (
             <Assistant
               ticket={t}
               aiEnabled={session?.aiEnabled ?? false}
@@ -113,12 +114,29 @@ export function TicketDetail({ id }: { id: string }) {
             />
           )}
 
-          <Composer ticket={t} onSent={(nt) => run(Promise.resolve(nt))} />
+          <Composer ticket={t} staff={staff} onSent={(nt) => run(Promise.resolve(nt))} />
           <Activity ticket={t} />
         </div>
 
         <aside className="space-y-5">
-          <Card className="space-y-4 p-5">
+          {!staff && (
+            <Card className="space-y-3 p-5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">La tua richiesta</p>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-500">Stato</span>
+                <StatusPill s={t.status} />
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-500">Priorità</span>
+                <PriorityPill p={t.priority} />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-slate-500">Seguito da</span>
+                <span className="truncate font-semibold">{t.assignee || "In assegnazione"}</span>
+              </div>
+            </Card>
+          )}
+          {staff && <Card className="space-y-4 p-5">
             <div>
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Stato</p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -186,7 +204,7 @@ export function TicketDetail({ id }: { id: string }) {
                 {!categories.some((c) => c.name === t.category) && <option>{t.category}</option>}
               </select>
             </label>
-          </Card>
+          </Card>}
 
           <Card className="p-5">
             <div className="flex items-center justify-between">
@@ -245,7 +263,7 @@ function useTypewriter(text: string, speed = 12) {
   return out;
 }
 
-function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => void }) {
+function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; onSent: (t: Ticket) => void }) {
   const { toast } = useStore();
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [body, setBody] = useState("");
@@ -256,7 +274,7 @@ function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => v
     try {
       onSent(await api.comment(ticket.id, { kind, body }));
       setBody("");
-      toast(kind === "reply" ? "Risposta inviata al richiedente" : "Nota interna salvata");
+      toast(!staff ? "Messaggio inviato" : kind === "reply" ? "Risposta inviata al richiedente" : "Nota interna salvata");
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -265,7 +283,7 @@ function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => v
   };
   return (
     <Card className="p-5">
-      <div className="mb-3 inline-flex rounded-xl bg-canvas p-1 text-xs font-bold">
+      {staff && <div className="mb-3 inline-flex rounded-xl bg-canvas p-1 text-xs font-bold">
         {(
           [
             ["reply", "Risposta al richiedente", MessageSquare],
@@ -280,7 +298,7 @@ function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => v
             <Icon size={14} /> {l}
           </button>
         ))}
-      </div>
+      </div>}
       <textarea
         rows={3}
         value={body}
@@ -288,14 +306,14 @@ function Composer({ ticket, onSent }: { ticket: Ticket; onSent: (t: Ticket) => v
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
         }}
-        placeholder={kind === "reply" ? `Scrivi a ${ticket.requester || "richiedente"}…` : "Visibile solo agli agenti…"}
+        placeholder={!staff ? "Scrivi al service desk…" : kind === "reply" ? `Scrivi a ${ticket.requester || "richiedente"}…` : "Visibile solo agli agenti…"}
         className={`${inputClass} ${kind === "note" ? "bg-amber-50/60" : ""}`}
         aria-label={kind === "reply" ? "Risposta" : "Nota interna"}
       />
       <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-500">{kind === "reply" && ticket.status === "new" ? "La prima risposta mette il ticket in lavorazione." : "Ctrl + Invio per inviare"}</p>
+        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta mette il ticket in lavorazione." : "Ctrl + Invio per inviare"}</p>
         <Button onClick={send} disabled={busy || !body.trim()}>
-          <Send size={15} /> {kind === "reply" ? "Invia risposta" : "Salva nota"}
+          <Send size={15} /> {!staff ? "Invia" : kind === "reply" ? "Invia risposta" : "Salva nota"}
         </Button>
       </div>
     </Card>

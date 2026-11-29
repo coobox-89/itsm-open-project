@@ -65,7 +65,7 @@ export interface Session {
   authenticated: boolean;
   devMode: boolean;
   demo?: boolean;
-  user: { name: string; role?: Role };
+  user: { id?: string; name: string; email?: string; role?: Role };
   organization?: string;
   aiEnabled: boolean;
   assistantEnabled?: boolean;
@@ -175,12 +175,107 @@ export interface AITestResult {
   connection: AIConnection;
 }
 
+export interface Workspace {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  role: Role;
+  tenantId: string;
+  organization: string;
+  workspaces: Workspace[];
+  demo: boolean;
+}
+
+export interface AuthSession {
+  access_token: string;
+  expires_in: number;
+  user: Me;
+}
+
+export interface AuthOptions {
+  login: string[];
+  email: boolean;
+  signup: boolean;
+  demo: boolean;
+  demoAccounts: { Role: Role; Name: string; Email: string }[];
+}
+
+// The session token lives in sessionStorage: it ends with the tab and is
+// never sent automatically, so there is nothing to forge cross-site.
+const TOKEN_KEY = "alveo_token";
+const EXPIRY_KEY = "alveo_token_expires_at";
+
+export function loadToken(): string {
+  try {
+    const token = sessionStorage.getItem(TOKEN_KEY) || "";
+    const exp = Number(sessionStorage.getItem(EXPIRY_KEY) || 0);
+    if (!token || (exp && Date.now() >= exp)) {
+      clearToken();
+      return "";
+    }
+    return token;
+  } catch {
+    return "";
+  }
+}
+
+export function saveToken(token: string, expiresIn: number) {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(EXPIRY_KEY, String(Date.now() + expiresIn * 1000));
+  } catch {
+    /* storage unavailable: the session lasts until reload */
+  }
+  memToken = token;
+}
+
+export function clearToken() {
+  memToken = "";
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(EXPIRY_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+let memToken = "";
+
+/** Fired when the server rejects the session: the app goes back to the sign-in page. */
+export const SESSION_EXPIRED = "alveo:session-expired";
+/** Fired after the person signs out. */
+export const SIGNED_OUT = "alveo:signed-out";
+
+export async function signOut() {
+  try {
+    await call<void>("POST", "/auth/logout");
+  } catch {
+    /* the token is dropped anyway */
+  }
+  clearToken();
+  window.dispatchEvent(new Event(SIGNED_OUT));
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = body === undefined ? {} : { "Content-Type": "application/json" };
+  const token = loadToken() || memToken;
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api/v1${path}`, {
     method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.status === 401 && token && !path.startsWith("/auth/login")) {
+    clearToken();
+    window.dispatchEvent(new Event(SESSION_EXPIRED));
+  }
   if (!res.ok) {
     let msg = `Errore ${res.status}`;
     try {
@@ -196,6 +291,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 type Items<T> = { items: T[] };
 type CategoryInput = Pick<Category, "name" | "description" | "color" | "active">;
 type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active">;
+
+export const auth = {
+  options: () => call<AuthOptions>("GET", "/auth/providers"),
+  login: (email: string, password: string) => call<AuthSession>("POST", "/auth/login", { email, password }),
+  register: (r: { name: string; email: string; password: string; organization: string }) => call<AuthSession>("POST", "/auth/register", r),
+  demo: (role: Role) => call<AuthSession>("POST", "/auth/demo", { role }),
+  me: () => call<Me>("GET", "/auth/me"),
+  logout: () => call<void>("POST", "/auth/logout"),
+  switchTo: (tenantId: string) => call<AuthSession>("POST", "/auth/switch", { tenantId }),
+};
 
 export const api = {
   session: () => call<Session>("GET", "/session"),

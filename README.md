@@ -1,6 +1,6 @@
-# ITSM (nome in codice)
+# Alveo
 
-Piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA ed esperienza (XLA), assistente integrato con il provider che scegli, e in arrivo CMDB, asset, knowledge base, contratti, fornitori e progetti. Gira On-Prem o in SaaS con lo stesso codice.
+Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA ed esperienza (XLA), assistente integrato con il provider che scegli, e in arrivo CMDB, asset, knowledge base, contratti, fornitori e progetti. Gira On-Prem o in SaaS con lo stesso codice.
 
 [English version](README.en.md)
 
@@ -20,7 +20,31 @@ Piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA
 docker compose up --build
 ```
 
-Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, crea un tenant demo con tre ticket di esempio e abilita il login di sviluppo.
+Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, crea un tenant demo con ticket di esempio e abilita gli account demo: dalla pagina di accesso entri come amministratore, agente o richiedente senza password.
+
+## Accesso e ruoli
+
+Ci si registra con email e password (Argon2id) oppure con Google, Microsoft o GitHub. Chi si registra crea il proprio spazio di lavoro e ne diventa amministratore; una persona può appartenere a più spazi di lavoro. Le sessioni sono token firmati di 8 ore, revocati subito all'uscita o quando si toglie una persona dallo spazio di lavoro.
+
+| Ruolo | Cosa può fare |
+|-------|---------------|
+| Amministratore | tutto, compresa la console di amministrazione |
+| Agente | tutti i ticket, assegnazioni, note interne, assistente |
+| Richiedente | apre ticket per sé, vede solo i propri e risponde; non vede le note interne |
+
+| Variabile | Valori |
+|-----------|--------|
+| `ITSM_PUBLIC_URL` | indirizzo pubblico, es. `https://alveo.example.com` (su Render si usa `RENDER_EXTERNAL_URL`) |
+| `ITSM_SESSION_SECRET` | segreto di almeno 32 caratteri che firma le sessioni (se manca si usa `ITSM_ENCRYPTION_KEY`) |
+| `ITSM_SIGNUP` | `false` per chiudere la registrazione di nuovi spazi di lavoro |
+| `ITSM_OAUTH_GOOGLE_CLIENT_ID`, `ITSM_OAUTH_GOOGLE_CLIENT_SECRET` | app OAuth di Google Cloud |
+| `ITSM_OAUTH_MICROSOFT_CLIENT_ID`, `ITSM_OAUTH_MICROSOFT_CLIENT_SECRET` | app registrata in Microsoft Entra (account aziendali e personali) |
+| `ITSM_OAUTH_GITHUB_CLIENT_ID`, `ITSM_OAUTH_GITHUB_CLIENT_SECRET` | OAuth App di GitHub |
+| `ITSM_DEV_AUTH` | `true` per gli account demo senza password: solo demo e sviluppo |
+
+L'URL di ritorno da registrare presso ogni provider è `<ITSM_PUBLIC_URL>/api/v1/auth/oauth/<provider>/callback`, con `google`, `microsoft` o `github`. Il pulsante di un provider compare solo quando le sue due variabili sono impostate.
+
+## Assistente AI
 
 Ogni organizzazione collega i propri provider con la propria chiave API da **Console admin → Assistente**: OpenAI, Anthropic, Google Gemini, Mistral, DeepSeek, OpenRouter, Groq, Together AI, Fireworks AI, xAI, Ollama e qualsiasi endpoint compatibile OpenAI (vLLM, LM Studio, TGI). Le chiavi sono cifrate sul server (AES-256-GCM) con `ITSM_ENCRYPTION_KEY` e non tornano mai all'interfaccia, che ne mostra solo le ultime 4 cifre.
 

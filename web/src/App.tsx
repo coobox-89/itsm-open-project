@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, LayoutDashboard, Menu, Plus, Search, Settings2, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
+import { CheckCircle2, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
+import { auth, signOut, type AuthSession, type Role, type Workspace } from "./api";
 import { Dashboard } from "./Dashboard";
 import { go } from "./nav";
 import { NewTicket } from "./NewTicket";
@@ -32,28 +33,48 @@ const nav: { label: string; icon: LucideIcon; hash: string; match: View["name"][
   { label: "Nuovo ticket", icon: Plus, hash: "/nuovo", match: ["new"] },
 ];
 
+/** Alveo mark: a honeycomb cell with the sting glint at its heart. */
 export function Logo({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
       <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ff5b2e" />
-          <stop offset="0.55" stopColor="#ff2e7e" />
+        <linearGradient id="alveo-lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffb020" />
+          <stop offset="0.45" stopColor="#ff5b2e" />
+          <stop offset="0.75" stopColor="#ff2e7e" />
           <stop offset="1" stopColor="#3d5afe" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill="url(#lg)" />
-      <path d="M7 17h4l2.5-6 4 11 2.5-5H25" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M16 1.5 28.6 8.75v14.5L16 30.5 3.4 23.25V8.75Z" fill="url(#alveo-lg)" />
+      <path d="M16 8.2 22.6 12v7.9L16 23.7l-6.6-3.8V12Z" fill="none" stroke="#fff" strokeOpacity=".9" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M16 12.6l.9 2.5 2.5.9-2.5.9-.9 2.5-.9-2.5-2.5-.9 2.5-.9Z" fill="#fff" />
     </svg>
   );
 }
 
-export default function App() {
+const roleLabel: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
+
+export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => void }) {
   const [view, setView] = useState<View>(viewFromHash);
   const [nav_, setNav] = useState(0);
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
-  const { session, toasts, error } = useStore();
+  const { session, toasts, error, toast } = useStore();
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [tenantId, setTenantId] = useState("");
+  const isAdmin = session?.user.role === "admin";
+
+  useEffect(() => {
+    auth.me().then((m) => { setWorkspaces(m.workspaces); setTenantId(m.tenantId); }).catch(() => setWorkspaces([]));
+  }, []);
+
+  const switchTo = async (id: string) => {
+    try {
+      onSwitched(await auth.switchTo(id));
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
 
   useEffect(() => {
     const on = () => {
@@ -91,7 +112,7 @@ export default function App() {
         <div className="relative flex items-center gap-3 px-5 py-5">
           <Logo />
           <div className="leading-tight">
-            <p className="text-[15px] font-extrabold tracking-tight text-white">ITSM Open</p>
+            <p className="text-[15px] font-extrabold tracking-[0.18em] text-white">ALVEO</p>
             <p className="text-[11px] text-ink-400">{session?.organization || "Service management"}</p>
           </div>
           <button className="ml-auto rounded-lg p-1 text-ink-400 hover:text-white lg:hidden" onClick={() => setMenu(false)} aria-label="Chiudi menu">
@@ -117,8 +138,8 @@ export default function App() {
               </a>
             );
           })}
-          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Configurazione</p>
-          <a
+          {isAdmin && <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Configurazione</p>}
+          {isAdmin && <a
             href="#/admin"
             className={`relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
               view.name === "admin" ? "bg-white/10 text-white" : "hover:bg-white/5 hover:text-white"
@@ -127,16 +148,38 @@ export default function App() {
             {view.name === "admin" && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-gradient-to-b from-volt-400 to-[#7a5af8]" />}
             <Settings2 size={18} className={view.name === "admin" ? "text-volt-400" : ""} />
             Console admin
-          </a>
+          </a>}
         </nav>
         <div className="relative m-3 rounded-2xl bg-white/5 p-3">
           <div className="flex items-center gap-3">
             <Avatar name={session?.user.name ?? "?"} size={34} />
             <div className="min-w-0 leading-tight">
               <p className="truncate text-sm font-semibold text-white">{session?.user.name}</p>
-              <p className="text-[11px] text-ink-400">{session?.user.role === "admin" ? "Amministratore" : "Agente"}</p>
+              <p className="text-[11px] text-ink-400">{roleLabel[session?.user.role ?? "agent"]}</p>
             </div>
+            <button
+              onClick={() => void signOut()}
+              className="ml-auto rounded-lg p-1.5 text-ink-400 transition hover:bg-white/10 hover:text-white"
+              aria-label="Esci"
+              title="Esci"
+            >
+              <LogOut size={16} />
+            </button>
           </div>
+          {workspaces.length > 1 && (
+            <select
+              aria-label="Spazio di lavoro"
+              className="mt-3 w-full rounded-lg border border-white/10 bg-ink-900 px-2 py-1.5 text-xs text-ink-300"
+              value={tenantId}
+              onChange={(e) => void switchTo(e.target.value)}
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} · {roleLabel[w.role]}
+                </option>
+              ))}
+            </select>
+          )}
           {session?.devMode && <p className="mt-2 text-[10px] leading-snug text-ink-400">Ambiente demo con dati fittizi</p>}
         </div>
       </aside>
@@ -175,7 +218,7 @@ export default function App() {
           {view.name === "tickets" && <TicketList initialFilter={view.filter} />}
           {view.name === "new" && <NewTicket />}
           {view.name === "ticket" && <TicketDetail id={view.id} />}
-          {view.name === "admin" && <Admin tab={view.tab} />}
+          {view.name === "admin" && (isAdmin ? <Admin tab={view.tab} /> : <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">La console di amministrazione è riservata agli amministratori.</p>)}
         </div>
       </main>
 
