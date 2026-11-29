@@ -9,6 +9,7 @@ Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: t
 ## Cosa fa oggi
 
 - **Ticket con workflow ITIL**: incident (INC), service request (REQ), problem (PRB) e change (CHG), ciascuno con le sue fasi e i passaggi consentiti, verificati dal server. Per incident e service request si sceglie il modello: **ITIL base** (primo e secondo livello) o **Swarming** (uno sciame di esperti guidato da un owner, senza livelli).
+- **Workflow personalizzati, senza codice**: in Configurazione → Workflow un editor visuale a nodi collega un avvio (ticket aperto o cambio di fase, per tipo e categoria), condizioni sì/no e azioni reali: approvazione con email e notifica (il flusso prosegue sul ramo Approvata o Respinta), email, notifica in app, cambio di fase, priorità o categoria, assegnazione, nota interna. Chi approva risponde dal link dell'email, senza accedere, o dalla pagina Approvazioni. Pronto il modello "Richiesta asset aziendale"; ogni esecuzione è registrata passo per passo sul workflow e sul ticket.
 - **Lista per grandi volumi**: paginazione e ricerca sul server, senza accenti, filtri per vista e per tipo, ordinamenti e viste salvate per persona.
 - **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
 - **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
@@ -43,6 +44,8 @@ Ci si registra con email e password (Argon2id) oppure con Google, Microsoft o Gi
 | `ITSM_OAUTH_GITHUB_CLIENT_ID`, `ITSM_OAUTH_GITHUB_CLIENT_SECRET` | OAuth App di GitHub |
 | `ITSM_DEV_AUTH` | `true` per gli account demo senza password: solo demo e sviluppo |
 | `ITSM_AUTH_RATE_LIMIT` | tentativi di accesso al minuto per indirizzo (default 20); si alza solo per i test |
+| `ITSM_SMTP_HOST`, `ITSM_SMTP_PORT` | server SMTP per le email dei workflow (porta default 587, STARTTLS se offerto); senza host le email restano leggibili in Console admin → Posta in uscita |
+| `ITSM_SMTP_USER`, `ITSM_SMTP_PASSWORD`, `ITSM_SMTP_FROM` | credenziali e mittente (default l'utente) |
 
 L'URL di ritorno da registrare presso ogni provider è `<ITSM_PUBLIC_URL>/api/v1/auth/oauth/<provider>/callback`, con `google`, `microsoft` o `github`. Il pulsante di un provider compare solo quando le sue due variabili sono impostate.
 
@@ -87,7 +90,7 @@ make lint                 # gofmt, go vet, typecheck del frontend
 make test-e2e             # test nel browser con Playwright, su un server avviato con i dati demo
 ```
 
-I test end-to-end (`e2e/`) girano in CI a ogni pull request su un database nuovo: accesso e ruoli, ricerca, assistente, lista, workflow ITIL e Swarming, desktop e mobile. Per lanciarli in locale avvia il server con `ITSM_DEV_AUTH=true ITSM_SEED_DEMO=true ITSM_AUTH_RATE_LIMIT=1000` su un database vuoto; `E2E_BASE_URL` indica l'indirizzo (default `http://localhost:8090`).
+I test end-to-end (`e2e/`) girano in CI a ogni pull request su un database nuovo: accesso e ruoli, ricerca, assistente, lista, workflow ITIL e Swarming, workflow personalizzati con approvazione da app e da email, desktop e mobile. Per lanciarli in locale avvia il server con `ITSM_DEV_AUTH=true ITSM_SEED_DEMO=true ITSM_AUTH_RATE_LIMIT=1000` su un database vuoto; `E2E_BASE_URL` indica l'indirizzo (default `http://localhost:8090`).
 
 Il contratto delle API è in `api/openapi.yaml` ed è servito su `/api/v1/openapi.yaml`; un test verifica che ogni rotta sia documentata e che ogni operazione documentata esista.
 
@@ -103,6 +106,8 @@ internal/sla      calendario lavorativo italiano e motore SLA
 internal/xla      punteggio di esperienza
 internal/ai       gateway multi-provider, mascheramento dati, regole locali
 internal/ticket   dominio ticket
+internal/automation workflow personalizzati: grafo, esecuzione, approvazioni, notifiche
+internal/mail     invio email via SMTP
 internal/db       connessione, migrazioni, RLS, audit
 internal/httpapi  API REST /api/v1
 internal/worker   job in background (scadenze SLA)

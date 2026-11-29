@@ -1,22 +1,27 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Bot, Building2, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
-import { api, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type Workflows } from "./api";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, Bot, Building2, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
+import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
-import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger } from "./ui";
+import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger, timeAgo } from "./ui";
+import { nodeMeta } from "./flow";
+
+// The canvas library is loaded only when the editor opens.
+const WorkflowEditor = lazy(() => import("./WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
 
 const tabs = [
   { id: "generale", label: "Organizzazione", icon: Building2 },
   { id: "sla", label: "Orari e SLA", icon: Clock },
   { id: "xla", label: "Esperienza (XLA)", icon: HeartHandshake },
-  { id: "workflow", label: "Workflow ticket", icon: WorkflowIcon },
+  { id: "workflow", label: "Workflow", icon: WorkflowIcon },
+  { id: "posta", label: "Posta in uscita", icon: Inbox },
   { id: "categorie", label: "Categorie", icon: Tags },
   { id: "persone", label: "Persone e ruoli", icon: Users },
   { id: "assistente", label: "Assistente AI", icon: Bot },
   { id: "audit", label: "Registro attività", icon: ScrollText },
 ];
 
-export function Admin({ tab = "generale" }: { tab?: string }) {
+export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: string }) {
   const { toast, refresh, refreshMeta } = useStore();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [saved, setSaved] = useState<string>("");
@@ -49,6 +54,14 @@ export function Admin({ tab = "generale" }: { tab?: string }) {
 
   const current = tabs.find((t) => t.id === tab) ?? tabs[0]!;
   const usesSettings = ["generale", "sla", "xla", "workflow", "assistente"].includes(current.id);
+
+  // The editor needs the whole width of the page.
+  if (current.id === "workflow" && sub)
+    return (
+      <Suspense fallback={<div className="ai-shimmer h-[70vh] rounded-2xl" />}>
+        <WorkflowEditor key={sub} id={sub} />
+      </Suspense>
+    );
 
   return (
     <div className="space-y-5">
@@ -89,6 +102,7 @@ export function Admin({ tab = "generale" }: { tab?: string }) {
           {current.id === "categorie" && <Categories />}
           {current.id === "persone" && <People />}
           {current.id === "audit" && <Audit />}
+          {current.id === "posta" && <Outbox />}
 
           {usesSettings && settings && (
             <div
@@ -194,6 +208,126 @@ const modes = [
   },
 ] as const;
 
+function Automations() {
+  const { toast } = useStore();
+  const [list, setList] = useState<Automation[] | null>(null);
+  const [templates, setTemplates] = useState<AutomationTemplate[]>([]);
+  useEffect(() => {
+    api.automations().then(setList).catch((e) => toast((e as Error).message, "error"));
+    api.automationTemplates().then(setTemplates).catch(() => undefined);
+  }, [toast]);
+  return (
+    <Section title="Workflow personalizzati" hint="Disegna in modo visuale cosa succede quando si apre un ticket o cambia fase: condizioni, approvazioni, email, notifiche e modifiche al ticket.">
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => (window.location.hash = "#/admin/workflow/nuovo")}>
+          <Plus size={16} /> Nuovo workflow
+        </Button>
+        {templates.map((t) => (
+          <Button key={t.key} variant="secondary" title={t.description} onClick={() => (window.location.hash = `#/admin/workflow/nuovo?modello=${t.key}`)}>
+            <Sparkle size={15} className="text-flare-500" /> Da modello: {t.name}
+          </Button>
+        ))}
+      </div>
+      {!list ? (
+        <div className="ai-shimmer mt-4 h-24 rounded-xl" />
+      ) : list.length === 0 ? (
+        <p className="mt-4 rounded-xl bg-canvas p-4 text-sm text-slate-500">Nessun workflow personalizzato. Parti da un modello o da una tela vuota.</p>
+      ) : (
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          {list.map((a) => {
+            const kinds = [...new Set(a.graph.nodes.map((n) => n.type).filter((t) => t !== "trigger"))];
+            return (
+              <li key={a.id}>
+                <a href={`#/admin/workflow/${a.id}`} className="block rounded-2xl bg-canvas p-4 ring-1 ring-line transition hover:bg-white hover:ring-slate-300">
+                  <div className="flex items-center gap-2">
+                    <p className="min-w-0 flex-1 truncate font-bold">{a.name}</p>
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${a.enabled ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-slate-100 text-slate-600"}`}>
+                      {a.enabled ? "Attivo" : "Bozza"}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {kinds.map((k) => {
+                      const m = nodeMeta[k];
+                      const Icon = m.icon;
+                      return (
+                        <span key={k} title={m.label} className={`grid h-6 w-6 place-items-center rounded-lg text-white ${m.tone}`}>
+                          <Icon size={12} />
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {a.runs} esecuzioni{a.waiting > 0 ? ` · ${a.waiting} in attesa di approvazione` : ""} · modificato {timeAgo(a.updatedAt)}
+                  </p>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+const emailStatus: Record<OutboundEmail["status"], [string, string]> = {
+  sent: ["Inviata", "bg-emerald-50 text-emerald-700"],
+  queued: ["In invio", "bg-volt-50 text-volt-700"],
+  stored: ["In posta in uscita", "bg-slate-100 text-slate-600"],
+  failed: ["Non inviata", "bg-rose-50 text-rose-700"],
+};
+
+function Outbox() {
+  const [data, setData] = useState<{ items: OutboundEmail[]; smtp: boolean } | null>(null);
+  const [open, setOpen] = useState("");
+  useEffect(() => {
+    api.outbox().then(setData).catch(() => setData({ items: [], smtp: false }));
+  }, []);
+  return (
+    <Section
+      title="Posta in uscita"
+      hint={
+        data && !data.smtp
+          ? "Nessun server SMTP configurato: le email dei workflow restano qui, leggibili, e non escono. Imposta ITSM_SMTP_HOST per inviarle davvero."
+          : "Le email inviate dai workflow, con l'esito della consegna."
+      }
+    >
+      {!data ? (
+        <div className="ai-shimmer h-40 rounded-xl" />
+      ) : data.items.length === 0 ? (
+        <p className="text-sm text-slate-500">Ancora nessuna email.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {data.items.map((e) => {
+            const [label, cls] = emailStatus[e.status];
+            return (
+              <li key={e.id} className="py-3">
+                <button type="button" className="flex w-full flex-wrap items-center gap-2 text-left" onClick={() => setOpen(open === e.id ? "" : e.id)} aria-expanded={open === e.id}>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cls}`}>{label}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">{e.subject}</span>
+                  <span className="text-xs text-slate-500">
+                    a {e.recipient} · {timeAgo(e.createdAt)}
+                  </span>
+                </button>
+                {open === e.id && (
+                  <div className="mt-2 rounded-xl bg-canvas p-3 text-sm">
+                    <pre className="whitespace-pre-wrap break-words font-sans text-slate-700">{e.body}</pre>
+                    {e.error && <p className="mt-2 text-xs text-rose-700">Errore: {e.error}</p>}
+                    {e.ticketId && (
+                      <a className="mt-2 inline-block text-xs font-semibold text-volt-600 hover:underline" href={`#/ticket/${e.ticketId}`}>
+                        Apri il ticket
+                      </a>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 function WorkflowSettings({ s, set }: Edit) {
   const [preview, setPreview] = useState<Workflows | null>(null);
   useEffect(() => {
@@ -205,6 +339,7 @@ function WorkflowSettings({ s, set }: Edit) {
   }, [s.workflow]);
   return (
     <>
+      <Automations />
       <Section title="Modello di lavoro" hint="Vale per incident e service request. Problem e change seguono sempre ITIL. I ticket aperti continuano dalla fase equivalente.">
         <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Modello di workflow">
           {modes.map((m) => {
@@ -231,7 +366,7 @@ function WorkflowSettings({ s, set }: Edit) {
           })}
         </div>
       </Section>
-      <Section title="Workflow preconfigurati" hint="Le fasi e i passaggi consentiti: il server rifiuta ogni passaggio non previsto." i={1}>
+      <Section title="Workflow preconfigurati" hint="Le fasi e i passaggi consentiti: il server rifiuta ogni passaggio non previsto." i={2}>
         {!preview ? (
           <div className="ai-shimmer h-40 rounded-xl" />
         ) : (

@@ -24,8 +24,10 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/ai"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
+	"github.com/coobox-89/itsm-open-project/internal/automation"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
+	"github.com/coobox-89/itsm-open-project/internal/mail"
 	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
@@ -137,8 +139,14 @@ func run(cmd string) error {
 		w, th := st.Weights()
 		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow}, nil
 	}
+	auto := newAutomations(pool, svc)
+	svc.Events = func(ctx context.Context, tenantID string, ev ticket.Event) {
+		// The workflow finishes even if the person who changed the ticket
+		// closes the page meanwhile.
+		auto.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
+	}
 	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
-		if err := seed(ctx, pool, svc, adm); err != nil {
+		if err := seed(ctx, pool, svc, adm, auto); err != nil {
 			return err
 		}
 		if cmd == "seed" {
@@ -152,7 +160,7 @@ func run(cmd string) error {
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {
-		go func() { errc <- serve(ctx, svc, adm, aiInfo) }()
+		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo) }()
 	}
 	select {
 	case <-ctx.Done():
@@ -160,6 +168,23 @@ func run(cmd string) error {
 	case err := <-errc:
 		return err
 	}
+}
+
+// newAutomations runs the workflows of the editor. Emails go out through
+// SMTP when ITSM_SMTP_HOST is set; otherwise they stay in the outbox.
+func newAutomations(pool *pgxpool.Pool, svc *ticket.Service) *automation.Service {
+	public := os.Getenv("ITSM_PUBLIC_URL")
+	if public == "" {
+		public = os.Getenv("RENDER_EXTERNAL_URL")
+	}
+	a := &automation.Service{Pool: pool, Tickets: svc, PublicURL: public, Now: time.Now, Async: func(f func()) { go f() }}
+	if m := mail.FromEnv(); m != nil {
+		a.Mailer = m
+		slog.Info("email delivery configured", "host", m.Host)
+	} else {
+		slog.Info("ITSM_SMTP_HOST not set: emails stay in the outbox of the admin console")
+	}
+	return a
 }
 
 // aiInfo describes the configured AI provider for the admin console.
@@ -251,7 +276,7 @@ func newAuthService(ctx context.Context, adm *admin.Service) (*auth.Service, err
 	return a, nil
 }
 
-func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiInfo) error {
+func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -263,7 +288,8 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, ai aiIn
 	if err != nil {
 		return err
 	}
-	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model}
+	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model,
+		Automations: auto, SMTPConfigured: auto.Mailer != nil}
 	// Raised only by test runs that sign in many times from one address.
 	if n, err := strconv.Atoi(os.Getenv("ITSM_AUTH_RATE_LIMIT")); err == nil && n > 0 {
 		opts.AuthRateLimit = n

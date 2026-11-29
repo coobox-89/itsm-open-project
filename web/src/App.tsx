@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
+import { CheckCircle2, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
+import { MyApprovals, NotificationBell } from "./Approvals";
 import { auth, signOut, type AuthSession, type Role, type Workspace } from "./api";
 import { Dashboard } from "./Dashboard";
 import { go } from "./nav";
@@ -16,14 +17,16 @@ type View =
   | { name: "tickets"; filter?: string }
   | { name: "new" }
   | { name: "ticket"; id: string }
-  | { name: "admin"; tab?: string };
+  | { name: "admin"; tab?: string; sub?: string }
+  | { name: "approvals" };
 
 function viewFromHash(): View {
   const h = window.location.hash.replace(/^#\/?/, "");
   if (h === "nuovo") return { name: "new" };
   if (h.startsWith("ticket/")) return { name: "ticket", id: h.slice(7) };
   if (h === "ticket" || h.startsWith("ticket?")) return { name: "tickets", filter: h.split("?f=")[1] };
-  if (h.startsWith("admin")) return { name: "admin", tab: h.split("/")[1] };
+  if (h.startsWith("admin")) return { name: "admin", tab: h.split("/")[1], sub: h.split("/").slice(2).join("/") };
+  if (h === "approvazioni") return { name: "approvals" };
   return { name: "dashboard" };
 }
 
@@ -31,6 +34,7 @@ const nav: { label: string; icon: LucideIcon; hash: string; match: View["name"][
   { label: "Panoramica", icon: LayoutDashboard, hash: "/", match: ["dashboard"] },
   { label: "Ticket", icon: TicketIcon, hash: "/ticket", match: ["tickets", "ticket"] },
   { label: "Nuovo ticket", icon: Plus, hash: "/nuovo", match: ["new"] },
+  { label: "Approvazioni", icon: ShieldCheck, hash: "/approvazioni", match: ["approvals"] },
 ];
 
 /** Alveo mark: a honeycomb cell with the sting glint at its heart. */
@@ -232,6 +236,7 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
             <kbd className="ml-auto hidden rounded-md border border-line bg-canvas px-1.5 text-[10px] font-semibold sm:inline">Ctrl K</kbd>
           </button>
           <div className="ml-auto flex items-center gap-2">
+            <NotificationBell />
             <span className="hidden items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-volt-600 ring-1 ring-line md:inline-flex">
               <Sparkles size={14} /> Assistente {session?.assistantEnabled === false ? "spento" : "attivo"}
             </span>
@@ -249,7 +254,8 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
           {view.name === "tickets" && <TicketList initialFilter={view.filter} />}
           {view.name === "new" && <NewTicket />}
           {view.name === "ticket" && <TicketDetail id={view.id} />}
-          {view.name === "admin" && (isAdmin ? <Admin tab={view.tab} /> : <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">La console di amministrazione è riservata agli amministratori.</p>)}
+          {view.name === "approvals" && <MyApprovals toast={toast} />}
+          {view.name === "admin" && (isAdmin ? <Admin tab={view.tab} sub={view.sub} /> : <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">La console di amministrazione è riservata agli amministratori.</p>)}
         </div>
       </main>
 

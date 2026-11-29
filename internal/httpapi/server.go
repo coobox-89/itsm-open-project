@@ -18,6 +18,7 @@ import (
 	"github.com/coobox-89/itsm-open-project/api"
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
+	"github.com/coobox-89/itsm-open-project/internal/automation"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
@@ -35,6 +36,10 @@ type Options struct {
 	// AuthRateLimit is how many sign-in attempts one address may make per
 	// minute; zero means 20.
 	AuthRateLimit int
+	// Automations runs the workflows drawn in the editor; nil turns them off.
+	Automations *automation.Service
+	// SMTPConfigured tells the console whether emails leave the outbox.
+	SMTPConfigured bool
 }
 
 // New builds the router.
@@ -66,6 +71,9 @@ func New(o Options) http.Handler {
 			r.Post("/auth/demo", h.demoLogin)
 			r.Get("/auth/oauth/{provider}/start", h.oauthStart)
 			r.Get("/auth/oauth/{provider}/callback", h.oauthCallback)
+			// The approver answers from the email link without signing in.
+			r.Get("/approvals/token/{token}", h.approvalByToken)
+			r.Post("/approvals/token/{token}/decision", h.decideByToken)
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(h.authn)
@@ -84,11 +92,16 @@ func New(o Options) http.Handler {
 			r.Get("/tickets/{id}", h.getTicket)
 			r.Post("/tickets/{id}/survey", h.survey)
 			r.Post("/tickets/{id}/comments", h.comment)
+			r.Get("/approvals", h.myApprovals)
+			r.Post("/approvals/{id}/decision", h.decideApproval)
+			r.Get("/notifications", h.notifications)
+			r.Post("/notifications/read", h.readNotifications)
 			r.Group(func(r chi.Router) {
 				r.Use(require(auth.RoleAgent))
 				r.Patch("/tickets/{id}", h.updateTicket)
 				r.Post("/tickets/{id}/swarm", h.joinSwarm)
 				r.Delete("/tickets/{id}/swarm", h.leaveSwarm)
+				r.Get("/tickets/{id}/automations", h.ticketAutomations)
 				r.Post("/tickets/{id}/suggestions", h.suggest)
 				r.Post("/ai-interactions/{id}/decision", h.decide)
 				r.Get("/people", h.listPeople)
@@ -111,6 +124,13 @@ func New(o Options) http.Handler {
 				r.Put("/people/{id}", h.savePerson)
 				r.Get("/audit", h.audit)
 				r.Get("/system", h.system)
+				r.Get("/automations", h.listAutomations)
+				r.Get("/automations/templates", h.automationTemplates)
+				r.Post("/automations", h.saveAutomation)
+				r.Put("/automations/{id}", h.saveAutomation)
+				r.Delete("/automations/{id}", h.deleteAutomation)
+				r.Get("/automations/{id}/runs", h.automationRuns)
+				r.Get("/outbox", h.outbox)
 			})
 		})
 	})

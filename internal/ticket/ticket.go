@@ -109,6 +109,34 @@ type Service struct {
 	// Provider, when set, returns the AI provider the tenant connected with
 	// its own key; nil falls back to the installation default in AI.
 	Provider func(ctx context.Context, tenantID string) (ai.Provider, error)
+	// Events, when set, hears about new tickets and stage changes once they
+	// are committed. Changes made under Quiet(ctx) are not reported, so an
+	// automation that moves a ticket does not start other automations.
+	Events func(ctx context.Context, tenantID string, ev Event)
+}
+
+// Event is something that happened to a ticket.
+type Event struct {
+	Kind   string // EventCreated or EventStageChanged
+	Ticket Ticket
+	From   string // the previous stage, for EventStageChanged
+}
+
+// Ticket events.
+const (
+	EventCreated      = "created"
+	EventStageChanged = "stage_changed"
+)
+
+type quietKey struct{}
+
+// Quiet marks changes that must not raise events.
+func Quiet(ctx context.Context) context.Context { return context.WithValue(ctx, quietKey{}, true) }
+
+func (s *Service) emit(ctx context.Context, tenantID string, ev Event) {
+	if s.Events != nil && ctx.Value(quietKey{}) == nil {
+		s.Events(ctx, tenantID, ev)
+	}
 }
 
 func (s *Service) config(ctx context.Context, tenantID string) (Config, error) {
@@ -206,6 +234,7 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 		return Ticket{}, err
 	}
 	s.decorate(&t, cfg)
+	s.emit(ctx, tenantID, Event{Kind: EventCreated, Ticket: t})
 	return t, nil
 }
 
@@ -273,6 +302,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		return Ticket{}, ValidationError{"la priorità va da 1 a 4"}
 	}
 	var t Ticket
+	var moved *Event
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
@@ -297,8 +327,9 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			}
 			target = &next
 		}
-		if target != nil && target.Swarm && cur.Assignee == "" && in.Assignee == nil {
-			// The swarm always has an owner: whoever sends the ticket there.
+		if target != nil && target.Swarm && cur.Assignee == "" && in.Assignee == nil && ctx.Value(quietKey{}) == nil {
+			// The swarm always has an owner: whoever sends the ticket there
+			// (a workflow is not a person: an agent takes it with "Guida tu").
 			owner := actor
 			in.Assignee = &owner
 		}
@@ -312,6 +343,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			changes["assignee"] = strings.TrimSpace(*in.Assignee)
 		}
 		if target != nil {
+			moved = &Event{Kind: EventStageChanged, From: from}
 			changes["stage"] = target.Key
 			if target.Status != cur.Status {
 				changes["status"] = target.Status
@@ -372,6 +404,10 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		return Ticket{}, err
 	}
 	s.decorate(&t, cfg)
+	if moved != nil {
+		moved.Ticket = t
+		s.emit(ctx, tenantID, *moved)
+	}
 	return t, nil
 }
 

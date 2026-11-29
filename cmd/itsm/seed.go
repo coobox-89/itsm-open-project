@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/coobox-89/itsm-open-project/internal/admin"
+	"github.com/coobox-89/itsm-open-project/internal/automation"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
@@ -15,7 +16,7 @@ import (
 
 // seed creates the demo tenant with realistic, entirely fictional data:
 // settings, categories, people and tickets at different points of their life.
-func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *admin.Service) error {
+func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *admin.Service, auto *automation.Service) error {
 	if err := db.CreateTenant(ctx, pool, DemoTenantID, "Demo MSP"); err != nil {
 		return err
 	}
@@ -169,6 +170,12 @@ func seed(ctx context.Context, pool *pgxpool.Pool, svc *ticket.Service, adm *adm
 				return err
 			}
 		}
+	}
+	// The ready "richiesta asset aziendale" workflow, approved by the admin
+	// of the demo, for requests of workstations.
+	tpl := automation.AssetRequest("Giulia Ferri", "giulia.ferri@example.com", "Postazioni di lavoro")
+	if _, err := auto.Save(ctx, DemoTenantID, actor, automation.Automation{Name: tpl.Name, Enabled: true, Graph: tpl.Graph}); err != nil {
+		return err
 	}
 	slog.Info("demo tenant seeded", "tenant", DemoTenantID, "tickets", len(samples))
 	return nil
