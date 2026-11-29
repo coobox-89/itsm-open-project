@@ -86,6 +86,8 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
   }, [q, tickets, people, categories]);
 
   const all = q.trim() ? [...hits, { id: "all", group: "Ticket" as const, hash: `/ticket?f=q:${encodeURIComponent(q.trim())}`, render: () => null }] : [];
+  // The highlighted row must always exist in the current results, whatever the mouse hovered before.
+  const cur = Math.max(0, Math.min(sel, all.length - 1));
   const pick = (h: Hit) => {
     go(h.hash);
     onClose();
@@ -115,13 +117,17 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
               if (e.key === "Escape") onClose();
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSel((s) => Math.min(s + 1, all.length - 1));
+                setSel(Math.min(cur + 1, all.length - 1));
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSel((s) => Math.max(s - 1, 0));
+                setSel(Math.max(cur - 1, 0));
               }
-              if (e.key === "Enter" && all[sel]) pick(all[sel]!);
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const h = all[cur];
+                if (h) pick(h);
+              }
             }}
             placeholder="Cerca ticket, persone, categorie…"
             className="h-14 flex-1 bg-transparent text-[15px] outline-none placeholder:text-slate-400"
@@ -141,7 +147,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
                 <button
                   onMouseEnter={() => setSel(i)}
                   onClick={() => pick(h)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${i === sel ? "bg-canvas" : ""} ${
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${i === cur ? "bg-canvas" : ""} ${
                     h.id === "all" ? "mt-1 border-t border-line font-semibold text-volt-600" : ""
                   }`}
                 >
@@ -152,7 +158,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
                   ) : (
                     h.render()
                   )}
-                  {i === sel && <CornerDownLeft size={14} className="ml-auto shrink-0 text-slate-400" />}
+                  {i === cur && <CornerDownLeft size={14} className="ml-auto shrink-0 text-slate-400" />}
                 </button>
               </div>
             );
