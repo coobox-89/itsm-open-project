@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 /* Background honeycomb, built around the sign-in card: small cells grow
    outwards from the card's edges, dense on the right of the page and thinning
    towards the mascot, with a wavy rim around the card and only a few faint cells
    behind its glass edge, so the form stays easy to read. Cells take the colours of the page gradient (blue, violet, magenta,
-   orange), each with a little light and depth. Drawn in screen pixels. */
+   orange), each with a little light and depth.
 
-const R = 21, GAP = 2.5;
+   Kept light on purpose: one canvas, drawn frame by frame only while the hive
+   builds (under a second), then left still. No DOM node per cell, no filters,
+   nothing that runs after the build-up. Reduced motion draws it at once. */
+
+const R = 24, GAP = 2.5, POP = 0.32, BUILD = 0.85;
 const STOPS: [number, [number, number, number]][] = [
   [0, [61, 90, 254]],
   [0.35, [122, 90, 248]],
@@ -28,11 +32,15 @@ function mix(t: number): [number, number, number] {
   return STOPS[STOPS.length - 1][1];
 }
 
-function hex(cx: number, cy: number, r: number) {
-  return Array.from({ length: 6 }, (_, k) => {
+function hexPath(r: number) {
+  const p = new Path2D();
+  for (let k = 0; k < 6; k++) {
     const a = (Math.PI / 3) * k - Math.PI / 2;
-    return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
-  }).join(" ");
+    if (k) p.lineTo(r * Math.cos(a), r * Math.sin(a));
+    else p.moveTo(r * Math.cos(a), r * Math.sin(a));
+  }
+  p.closePath();
+  return p;
 }
 
 type Box = { w: number; h: number; card: { l: number; t: number; r: number; b: number } | null };
@@ -68,7 +76,7 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     const cw = Math.sqrt(3) * R;
     const c = card ?? { l: W * 0.62, t: H * 0.15, r: W * 0.9, b: H * 0.85 };
     const narrow = W < 1024;
-    const out: { x: number; y: number; fill: string; o: number; d: number; pulse: boolean; lit: number }[] = [];
+    const out: { x: number; y: number; fill: string; o: number; d: number; lit: number }[] = [];
     const ghosts: { x: number; y: number; d: number }[] = [];
     for (let row = -1; row * R * 1.5 < H + R; row++) {
       for (let col = -1; col * cw < W + cw; col++) {
@@ -83,14 +91,14 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
         const rim = -6 + n * 52;
         if (sd < rim) {
           // A few faint cells behind the glass near its edge, never across the fields.
-          if (sd > -46 && rnd() < 0.3) ghosts.push({ x, y, d: 0.3 + rnd() * 0.5 });
+          if (sd > -46 && rnd() < 0.2) ghosts.push({ x, y, d: 0.3 + rnd() * 0.5 });
           continue;
         }
         // Solid to the right of the card's left edge, scattered beyond a wavy frontier.
         const reach = narrow ? 150 : 260 + Math.sin(y / 90) * 50 + Math.sin(y / 37) * 22;
         const left = x < c.l ? c.l - x : 0;
         const depth = narrow ? 1 - dist / reach : 1 - left / reach;
-        const keep = depth > 0.55 ? rnd() > 0.05 : depth > 0 ? rnd() < depth * 1.4 : false;
+        const keep = depth > 0.6 ? rnd() > 0.22 : depth > 0 ? rnd() < depth * 1.1 : false;
         if (!keep) continue;
         const t = 0.12 + (y / H) * 0.62 + ((W - x) / W) * 0.2 + (rnd() - 0.5) * 0.14;
         const [r, g, b] = mix(t);
@@ -101,7 +109,6 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
           fill: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
           o: 0.5 + Math.min(1, depth) * 0.25 + lit * 0.2,
           d: 0, // set below
-          pulse: rnd() < 0.08,
           lit,
         });
       }
@@ -109,47 +116,74 @@ export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
     for (const g of ghosts) {
       const lit = rnd();
       const [r, gg, b] = mix(0.12 + (g.y / H) * 0.62 + ((W - g.x) / W) * 0.2);
-      out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, d: g.d, pulse: false, lit: lit * 0.3 });
+      out.push({ x: g.x, y: g.y, fill: `rgb(${r},${gg},${b})`, o: 0.22 + lit * 0.14, d: g.d, lit: lit * 0.3 });
     }
     // Build-up from right to left that speeds up: a few single cells first,
     // then more and more at once until the whole structure is in place.
     const order = out.map((o, i) => ({ i, k: Math.min(o.x, W - cw) + (rnd() - 0.5) * 160 })).sort((a, b) => b.k - a.k);
-    const N = order.length, FIRST = 6;
+    const N = order.length, FIRST = 4;
     order.forEach(({ i }, rank) => {
-      out[i].d = rank < FIRST ? 0.1 + rank * 0.1 : 0.1 + FIRST * 0.1 + 1.1 * Math.pow((rank - FIRST) / Math.max(1, N - FIRST), 0.45);
+      out[i].d = rank < FIRST ? rank * 0.07 : FIRST * 0.07 + (BUILD - FIRST * 0.07) * Math.pow((rank - FIRST) / Math.max(1, N - FIRST), 0.5);
     });
     return out;
   }, [box]);
 
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const built = useRef(false);
+  useEffect(() => {
+    const cv = canvas.current, ctx = cv?.getContext("2d");
+    if (!cv || !ctx || !cells.length) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(box.w * dpr);
+    cv.height = Math.round(box.h * dpr);
+    const inner = hexPath(R - GAP), rim = hexPath(R - GAP - 2);
+    // Shared bevel: light from the top, shade at the bottom.
+    const bevel = ctx.createLinearGradient(0, -R, R * 0.6, R);
+    bevel.addColorStop(0, "rgba(255,255,255,0.3)");
+    bevel.addColorStop(0.45, "rgba(255,255,255,0.04)");
+    bevel.addColorStop(1, "rgba(5,6,26,0.35)");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const end = Math.max(...cells.map((c) => c.d)) + POP;
+    let raf = 0, t0 = 0;
+    const draw = (t: number) => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      for (const c of cells) {
+        const p = Math.min(1, Math.max(0, (t - c.d) / POP));
+        if (p <= 0) continue;
+        // Ease out with a small overshoot; each cell slides in from the right.
+        const q = p - 1, e = 1 + 2.2 * q * q * q + 1.2 * q * q;
+        const sc = 0.3 + 0.7 * e, rot = (-Math.PI / 6) * (1 - p), cos = Math.cos(rot) * sc * dpr, sin = Math.sin(rot) * sc * dpr;
+        ctx.setTransform(cos, sin, -sin, cos, (c.x + 28 * (1 - p)) * dpr, c.y * dpr);
+        const a = Math.min(1, p / 0.6);
+        ctx.globalAlpha = c.o * a;
+        ctx.fillStyle = c.fill;
+        ctx.fill(inner);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = bevel;
+        ctx.fill(inner);
+        ctx.globalAlpha = (0.06 + c.lit * 0.14) * a;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke(rim);
+      }
+      ctx.globalAlpha = 1;
+    };
+    // Animate once; later redraws (resize, card size) are instant.
+    if (reduce || built.current) {
+      draw(end);
+      return;
+    }
+    const tick = (now: number) => {
+      if (!t0) t0 = now;
+      const t = (now - t0) / 1000;
+      draw(t);
+      if (t < end) raf = requestAnimationFrame(tick);
+      else built.current = true;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [cells, box.w, box.h]);
+
   if (!box.w) return null;
-  return (
-    <svg className="pointer-events-none absolute left-0 top-0" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden>
-      <defs>
-        <linearGradient id="hive-bevel" x1="0" y1="0" x2="0.3" y2="1">
-          <stop offset="0" stopColor="#ffffff" stopOpacity="0.3" />
-          <stop offset="0.45" stopColor="#ffffff" stopOpacity="0.04" />
-          <stop offset="1" stopColor="#05061a" stopOpacity="0.35" />
-        </linearGradient>
-        <filter id="hive-glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="4" />
-        </filter>
-      </defs>
-      {cells.map((c, i) => (
-        <g key={i} className="hive-cell" style={{ animationDelay: `${c.d.toFixed(2)}s`, transformOrigin: `${c.x.toFixed(0)}px ${c.y.toFixed(0)}px` }}>
-          <polygon points={hex(c.x, c.y, R - GAP)} fill={c.fill} opacity={c.o} />
-          <polygon points={hex(c.x, c.y, R - GAP)} fill="url(#hive-bevel)" />
-          <polygon points={hex(c.x, c.y - 0.5, R - GAP - 2)} fill="none" stroke="#ffffff" strokeOpacity={0.06 + c.lit * 0.14} strokeWidth="1" />
-          {c.pulse && (
-            <polygon
-              className="hive-pulse"
-              points={hex(c.x, c.y, R - GAP)}
-              fill={c.fill.replace(/\d+/g, (v) => String(Math.min(255, Number(v) * 2)))}
-              filter="url(#hive-glow)"
-              style={{ animationDelay: `${(2 + c.d * 4).toFixed(2)}s` }}
-            />
-          )}
-        </g>
-      ))}
-    </svg>
-  );
+  return <canvas ref={canvas} className="pointer-events-none absolute left-0 top-0" style={{ width: box.w, height: box.h }} aria-hidden />;
 }
