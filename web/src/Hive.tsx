@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 
-/* Background honeycomb: it grows from the right edge and thins out towards
-   the centre, the cells taking the colours of the page gradient (blue,
-   violet, magenta, orange) with some light and depth on each one. */
+/* Background honeycomb, built around the sign-in card: small cells grow
+   outwards from the card's edges, dense on the right of the page and thinning
+   towards the mascot, never under the card itself so the form stays easy to
+   read. Cells take the colours of the page gradient (blue, violet, magenta,
+   orange), each with a little light and depth. Drawn in screen pixels. */
 
-const W = 1600, H = 1000, R = 44, GAP = 4;
+const R = 21, GAP = 2.5;
 const STOPS: [number, [number, number, number]][] = [
   [0, [61, 90, 254]],
   [0.35, [122, 90, 248]],
@@ -33,75 +35,101 @@ function hex(cx: number, cy: number, r: number) {
   }).join(" ");
 }
 
-export function Hive() {
+type Box = { w: number; h: number; card: { l: number; t: number; r: number; b: number } | null };
+
+export function Hive({ around }: { around: RefObject<HTMLElement | null> }) {
+  const [box, setBox] = useState<Box>({ w: 0, h: 0, card: null });
+
+  useEffect(() => {
+    const measure = () => {
+      const el = around.current;
+      const host = el?.offsetParent?.closest(".login-bg") as HTMLElement | null;
+      const w = host?.clientWidth ?? window.innerWidth;
+      const h = host?.scrollHeight ?? window.innerHeight;
+      if (!el || !host) return setBox({ w, h, card: null });
+      const c = el.getBoundingClientRect(), p = host.getBoundingClientRect();
+      setBox({ w, h, card: { l: c.left - p.left, t: c.top - p.top, r: c.right - p.left, b: c.bottom - p.top } });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (around.current) ro.observe(around.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [around]);
+
   const cells = useMemo(() => {
+    const { w: W, h: H, card } = box;
+    if (!W || !H) return [];
     let s = 29;
     const rnd = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-    const w = Math.sqrt(3) * R, out: { x: number; y: number; c: string; o: number; d: number; pulse: boolean; lit: number }[] = [];
+    const cw = Math.sqrt(3) * R;
+    const c = card ?? { l: W * 0.62, t: H * 0.15, r: W * 0.9, b: H * 0.85 };
+    const narrow = W < 1024;
+    const out: { x: number; y: number; fill: string; o: number; d: number; pulse: boolean; lit: number }[] = [];
     for (let row = -1; row * R * 1.5 < H + R; row++) {
-      for (let col = -1; col * w < W + w; col++) {
-        const x = col * w + (row % 2 ? w / 2 : 0), y = row * R * 1.5;
-        // Density: solid on the right, scattered at the frontier, none on the left.
-        const edge = 880 + Math.sin(y / 140) * 90 + Math.sin(y / 53) * 40;
-        const depth = (x - edge) / 260;
-        const keep = depth > 0.55 ? rnd() > 0.07 : depth > -0.35 ? rnd() < 0.25 + depth * 0.7 : false;
+      for (let col = -1; col * cw < W + cw; col++) {
+        const x = col * cw + (row % 2 ? cw / 2 : 0), y = row * R * 1.5;
+        // Distance from the card's edge (0 on the border, negative inside).
+        const dx = Math.max(c.l - x, 0, x - c.r), dy = Math.max(c.t - y, 0, y - c.b);
+        const inside = x > c.l - R && x < c.r + R && y > c.t - R && y < c.b + R;
+        if (inside) continue;
+        const dist = Math.hypot(dx, dy);
+        // Solid to the right of the card's left edge, scattered beyond a wavy frontier.
+        const reach = narrow ? 150 : 260 + Math.sin(y / 90) * 50 + Math.sin(y / 37) * 22;
+        const left = x < c.l ? c.l - x : 0;
+        const depth = narrow ? 1 - dist / reach : 1 - left / reach;
+        const keep = depth > 0.55 ? rnd() > 0.05 : depth > 0 ? rnd() < depth * 1.4 : false;
         if (!keep) continue;
-        // Colour follows the diagonal of the page gradient, with a little jitter.
-        const t = 0.15 + (y / H) * 0.62 + ((W - x) / W) * 0.18 + (rnd() - 0.5) * 0.16;
+        const t = 0.12 + (y / H) * 0.62 + ((W - x) / W) * 0.2 + (rnd() - 0.5) * 0.14;
         const [r, g, b] = mix(t);
         const lit = rnd();
-        const k = 0.42 + lit * 0.5;
+        const k = 0.4 + lit * 0.5;
         out.push({
           x, y,
-          c: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
-          o: Math.min(1, 0.55 + Math.max(0, depth) * 0.25 + lit * 0.2),
-          d: Math.max(0, (W - x) / W) * 1.6 + rnd() * 0.35,
-          pulse: rnd() < 0.12,
+          fill: `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`,
+          o: 0.5 + Math.min(1, depth) * 0.25 + lit * 0.2,
+          // The hive builds outwards from the card.
+          d: dist / 520 + rnd() * 0.18,
+          pulse: rnd() < 0.08,
           lit,
         });
       }
     }
     return out;
-  }, []);
+  }, [box]);
 
+  if (!box.w) return null;
   return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-60 sm:opacity-100" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMid slice" aria-hidden>
+    <svg className="pointer-events-none absolute left-0 top-0" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden>
       <defs>
         <linearGradient id="hive-bevel" x1="0" y1="0" x2="0.3" y2="1">
-          <stop offset="0" stopColor="#ffffff" stopOpacity="0.28" />
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.3" />
           <stop offset="0.45" stopColor="#ffffff" stopOpacity="0.04" />
           <stop offset="1" stopColor="#05061a" stopOpacity="0.35" />
         </linearGradient>
-        <linearGradient id="hive-fade" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#fff" stopOpacity="0" />
-          <stop offset="0.5" stopColor="#fff" stopOpacity="0.55" />
-          <stop offset="0.75" stopColor="#fff" />
-        </linearGradient>
-        <mask id="hive-mask" maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
-          <rect width={W} height={H} fill="url(#hive-fade)" />
-        </mask>
         <filter id="hive-glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="6" />
+          <feGaussianBlur stdDeviation="4" />
         </filter>
       </defs>
-      <g mask="url(#hive-mask)">
-        {cells.map((c, i) => (
-          <g key={i} className="hive-cell" style={{ animationDelay: `${c.d.toFixed(2)}s`, transformOrigin: `${c.x.toFixed(0)}px ${c.y.toFixed(0)}px` }}>
-            <polygon points={hex(c.x, c.y, R - GAP)} fill={c.c} opacity={c.o} />
-            <polygon points={hex(c.x, c.y, R - GAP)} fill="url(#hive-bevel)" />
-            <polygon points={hex(c.x, c.y - 1, R - GAP - 3)} fill="none" stroke="#ffffff" strokeOpacity={0.08 + c.lit * 0.14} strokeWidth="1.5" />
-            {c.pulse && (
-              <polygon
-                className="hive-pulse"
-                points={hex(c.x, c.y, R - GAP)}
-                fill={c.c.replace(/\d+/g, (v) => String(Math.min(255, Number(v) * 2)))}
-                filter="url(#hive-glow)"
-                style={{ animationDelay: `${(2 + c.d * 3).toFixed(2)}s` }}
-              />
-            )}
-          </g>
-        ))}
-      </g>
+      {cells.map((c, i) => (
+        <g key={i} className="hive-cell" style={{ animationDelay: `${c.d.toFixed(2)}s`, transformOrigin: `${c.x.toFixed(0)}px ${c.y.toFixed(0)}px` }}>
+          <polygon points={hex(c.x, c.y, R - GAP)} fill={c.fill} opacity={c.o} />
+          <polygon points={hex(c.x, c.y, R - GAP)} fill="url(#hive-bevel)" />
+          <polygon points={hex(c.x, c.y - 0.5, R - GAP - 2)} fill="none" stroke="#ffffff" strokeOpacity={0.06 + c.lit * 0.14} strokeWidth="1" />
+          {c.pulse && (
+            <polygon
+              className="hive-pulse"
+              points={hex(c.x, c.y, R - GAP)}
+              fill={c.fill.replace(/\d+/g, (v) => String(Math.min(255, Number(v) * 2)))}
+              filter="url(#hive-glow)"
+              style={{ animationDelay: `${(2 + c.d * 4).toFixed(2)}s` }}
+            />
+          )}
+        </g>
+      ))}
     </svg>
   );
 }

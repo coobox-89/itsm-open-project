@@ -50,6 +50,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
   const [busy, setBusy] = useState<string>("");
   const [message, setMessage] = useState(notice);
   const beeRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const [aim, setAim] = useState(0);
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
   return (
     <div className="login-bg relative min-h-screen overflow-hidden text-white">
       <div className="login-aurora pointer-events-none absolute -inset-40" aria-hidden />
-      <Hive />
+      <Hive around={cardRef} />
       <Swarm anchor={beeRef} />
 
       <div className="relative mx-auto grid min-h-screen max-w-7xl items-center gap-6 px-4 py-8 sm:px-8 lg:grid-cols-[1.25fr_minmax(0,27rem)] lg:gap-10">
@@ -104,7 +105,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
             </div>
             <h1 className="mt-6 max-w-xl text-4xl font-extrabold leading-[1.05] tracking-tight [text-wrap:balance] sm:text-5xl lg:text-[2.75rem] xl:text-5xl">
               Il service desk che{" "}
-              <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">punge i problemi</span>.
+              <span className="bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] bg-clip-text text-transparent">lavora come un alveare</span>.
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-7 text-white/65">
               Ticket, SLA ed esperienza delle persone in un unico alveare. L'assistente AI lavora al tuo fianco, con il provider che scegli tu.
@@ -119,7 +120,7 @@ export function Login({ onSignedIn, notice }: { onSignedIn: (s: AuthSession) => 
         </section>
 
         {/* Sign-in card */}
-        <section className="glass relative w-full rounded-[28px] p-6 ring-1 ring-white/15 sm:p-8">
+        <section ref={cardRef} className="glass relative w-full rounded-[28px] p-6 ring-1 ring-white/15 sm:p-8">
           <h2 className="text-2xl font-extrabold tracking-tight">{mode === "login" ? "Bentornato" : "Crea il tuo spazio di lavoro"}</h2>
           <p className="mt-1 text-sm text-white/60">{mode === "login" ? "Accedi per gestire i ticket del tuo team." : "Diventi amministratore e inviti il tuo team quando vuoi."}</p>
 
