@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { go } from "./nav";
 import { Search } from "lucide-react";
 import type { Ticket } from "./api";
 import { matches } from "./Search";
@@ -22,6 +23,19 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
   const [filter, setFilter] = useState(q0 ? "all" : (initialFilter ?? "open"));
   const [q, setQ] = useState(q0);
 
+  // A new search from the top bar replaces whatever was typed here.
+  useEffect(() => {
+    setQ(q0);
+    if (q0) setFilter("all");
+  }, [q0]);
+
+  // Keep the address in step with the field, so reloading or searching again starts from what is shown.
+  const type = (v: string) => {
+    setQ(v);
+    const h = v.trim() ? `#/ticket?f=q:${encodeURIComponent(v.trim())}` : "#/ticket";
+    window.history.replaceState(null, "", h);
+  };
+
   const color = useMemo(() => Object.fromEntries(categories.map((c) => [c.name, c.color])), [categories]);
   const f = filters.find((x) => x.id === filter) ?? filters[0]!;
   const needle = q.trim();
@@ -38,7 +52,14 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            type="search"
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (items.length === 1) go(`/ticket/${items[0]!.id}`);
+              }
+            }}
             placeholder="Filtra per titolo, persona, codice…"
             className="w-full rounded-xl border-0 bg-white py-2 pl-9 pr-3 text-sm ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-volt-500"
           />

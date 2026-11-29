@@ -50,6 +50,7 @@ export function Logo({ size = 30 }: { size?: number }) {
 
 export default function App() {
   const [view, setView] = useState<View>(viewFromHash);
+  const [nav_, setNav] = useState(0);
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
   const { session, toasts, error } = useStore();
@@ -57,6 +58,7 @@ export default function App() {
   useEffect(() => {
     const on = () => {
       setView(viewFromHash());
+      setNav((n) => n + 1);
       setMenu(false);
       window.scrollTo({ top: 0 });
     };
@@ -75,7 +77,8 @@ export default function App() {
     };
   }, []);
 
-  const key = window.location.hash;
+  // Remount the page on every navigation, including a repeated search for the same text.
+  const key = nav_;
 
   return (
     <div className="min-h-screen lg:pl-64">
