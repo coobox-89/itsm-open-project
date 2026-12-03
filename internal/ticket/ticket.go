@@ -4,8 +4,10 @@ package ticket
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -63,6 +65,9 @@ type Ticket struct {
 	Comments    []Comment     `json:"comments,omitempty"`
 	// Swarm lists the experts working the ticket with its owner.
 	Swarm []string `json:"swarm"`
+	// Fields holds the ITIL fields of the ticket type (impact, urgency,
+	// root cause, rollback plan...), as text.
+	Fields map[string]string `json:"fields"`
 
 	sentiment *float64
 }
@@ -92,9 +97,12 @@ type Config struct {
 	Thresholds xla.Thresholds
 	// Mode is the workflow model: ModeITIL (default) or ModeSwarming.
 	Mode string
+	// Processes are the processes the tenant drew for this mode, by type;
+	// the other types follow the ready ones.
+	Processes map[string]ProcessGraph
 }
 
-func (c Config) workflow(typ string) Workflow { return WorkflowFor(typ, c.Mode) }
+func (c Config) workflow(typ string) Workflow { return compileFor(typ, c.Mode, c.Processes) }
 
 // Service is the ticket application service.
 type Service struct {
@@ -133,6 +141,12 @@ type quietKey struct{}
 // Quiet marks changes that must not raise events.
 func Quiet(ctx context.Context) context.Context { return context.WithValue(ctx, quietKey{}, true) }
 
+type engineKey struct{}
+
+// ByEngine marks moves made by the process engine, which checked the
+// stage requirements on the whole route already.
+func ByEngine(ctx context.Context) context.Context { return context.WithValue(ctx, engineKey{}, true) }
+
 func (s *Service) emit(ctx context.Context, tenantID string, ev Event) {
 	if s.Events != nil && ctx.Value(quietKey{}) == nil {
 		s.Events(ctx, tenantID, ev)
@@ -140,10 +154,22 @@ func (s *Service) emit(ctx context.Context, tenantID string, ev Event) {
 }
 
 func (s *Service) config(ctx context.Context, tenantID string) (Config, error) {
+	cfg := Config{Calendar: s.Calendar, Policy: s.Policy, Weights: xla.DefaultWeights(), Thresholds: xla.DefaultThresholds()}
 	if s.Settings != nil {
-		return s.Settings(ctx, tenantID)
+		var err error
+		if cfg, err = s.Settings(ctx, tenantID); err != nil {
+			return Config{}, err
+		}
 	}
-	return Config{Calendar: s.Calendar, Policy: s.Policy, Weights: xla.DefaultWeights(), Thresholds: xla.DefaultThresholds()}, nil
+	if !ValidMode(cfg.Mode) {
+		cfg.Mode = ModeITIL
+	}
+	procs, err := s.loadProcesses(ctx, tenantID, cfg.Mode)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Processes = procs
+	return cfg, nil
 }
 
 // CreateInput is the payload to open a ticket.
@@ -155,6 +181,8 @@ type CreateInput struct {
 	Category    string `json:"category"`
 	Priority    int    `json:"priority"`
 	Assignee    string `json:"assignee"`
+	// Fields are the ITIL fields of the type, e.g. impact and urgency.
+	Fields map[string]string `json:"fields"`
 }
 
 func (in *CreateInput) normalize() error {
@@ -171,6 +199,18 @@ func (in *CreateInput) normalize() error {
 	if _, ok := typePrefix[in.Type]; !ok {
 		return ValidationError{"tipo non valido: usa incident, request, problem o change"}
 	}
+	fields, err := MergeFields(in.Type, nil, in.Fields)
+	if err != nil {
+		return err
+	}
+	changed := map[string]bool{}
+	for k := range fields {
+		changed[k] = true
+	}
+	if p := derive(in.Type, fields, changed); p > 0 {
+		in.Priority = p
+	}
+	in.Fields = fields
 	if in.Priority == 0 {
 		in.Priority = 3
 	}
@@ -184,16 +224,23 @@ func (in *CreateInput) normalize() error {
 }
 
 const columns = `id, number, type, title, description, requester, category, priority, status, stage, assignee,
-	reopened, sentiment, created_at, updated_at, resolved_at`
+	reopened, sentiment, created_at, updated_at, resolved_at, fields`
 
 func scan(row pgx.Row) (Ticket, error) {
 	var t Ticket
 	var number int64
 	var sentiment *float32
+	var fields []byte
 	err := row.Scan(&t.ID, &number, &t.Type, &t.Title, &t.Description, &t.Requester, &t.Category,
-		&t.Priority, &t.Status, &t.Stage, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt)
+		&t.Priority, &t.Status, &t.Stage, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt, &fields)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
+	}
+	t.Fields = map[string]string{}
+	if len(fields) > 0 {
+		if err := json.Unmarshal(fields, &t.Fields); err != nil {
+			return t, err
+		}
 	}
 	t.Key = fmt.Sprintf("%s-%d", typePrefix[t.Type], number)
 	if sentiment != nil {
@@ -216,9 +263,13 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
 		first := cfg.workflow(in.Type).Initial()
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, status, stage, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING `+columns,
-			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), first.Status, first.Key, s.Now()))
+		raw, err := json.Marshal(in.Fields)
+		if err != nil {
+			return err
+		}
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, status, stage, fields, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING `+columns,
+			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), first.Status, first.Key, raw, s.Now()))
 		if err != nil {
 			return err
 		}
@@ -287,6 +338,14 @@ type UpdateInput struct {
 	Priority *int    `json:"priority"`
 	Category *string `json:"category"`
 	Assignee *string `json:"assignee"`
+	// Fields changes ITIL fields; an empty value clears one.
+	Fields map[string]string `json:"fields"`
+	// Take records that the actor takes charge of the ticket, and assigns
+	// it to them when nobody has it.
+	Take bool `json:"take"`
+	// Answers are the replies to the yes/no questions met on the way to
+	// the new stage, by decision block.
+	Answers map[string]string `json:"answers,omitempty"`
 }
 
 // Update applies changes and records status transitions.
@@ -312,6 +371,37 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		changes := map[string]any{}
 		wf := cfg.workflow(cur.Type)
 		from := currentStage(wf, cur)
+		quiet := ctx.Value(quietKey{}) != nil
+		if in.Take {
+			if in.Fields == nil {
+				in.Fields = map[string]string{}
+			}
+			if cur.Assignee == "" && in.Assignee == nil {
+				in.Assignee = &actor
+			}
+		}
+		fields := cur.Fields
+		if len(in.Fields) > 0 || in.Take {
+			merged, err := MergeFields(cur.Type, cur.Fields, in.Fields)
+			if err != nil {
+				return err
+			}
+			if in.Take {
+				merged["acknowledgedBy"] = actor
+				merged["acknowledgedAt"] = now.UTC().Format(time.RFC3339)
+			}
+			changed := map[string]bool{}
+			for k := range in.Fields {
+				changed[k] = true
+			}
+			if p := derive(cur.Type, merged, changed); p > 0 && (changed["impact"] || changed["urgency"]) && in.Priority == nil {
+				in.Priority = &p
+			}
+			if !maps.Equal(merged, cur.Fields) {
+				fields = merged
+				changes["fields"] = in.Fields
+			}
+		}
 		var target *Stage
 		switch {
 		case in.Stage != nil && *in.Stage != from:
@@ -327,7 +417,26 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			}
 			target = &next
 		}
-		if target != nil && target.Swarm && cur.Assignee == "" && in.Assignee == nil && ctx.Value(quietKey{}) == nil {
+		if target != nil && !quiet && ctx.Value(engineKey{}) == nil {
+			// People complete a stage before leaving it, and bring what the
+			// next one needs: the process engine checks the same on its moves.
+			after := cur
+			after.Fields = fields
+			if in.Category != nil {
+				after.Category = *in.Category
+			}
+			if in.Assignee != nil {
+				after.Assignee = strings.TrimSpace(*in.Assignee)
+			}
+			cs, _ := wf.Stage(from)
+			if miss := Missing(cs, after, wf.Fields); len(miss) > 0 {
+				return ValidationError{fmt.Sprintf("completa la fase %s: %s", cs.Label, strings.Join(miss, ", "))}
+			}
+			if miss := MissingEntry(*target, after, wf.Fields); len(miss) > 0 {
+				return ValidationError{fmt.Sprintf("per passare a %s servono: %s", target.Label, strings.Join(miss, ", "))}
+			}
+		}
+		if target != nil && target.Swarm && cur.Assignee == "" && in.Assignee == nil && !quiet {
 			// The swarm always has an owner: whoever sends the ticket there
 			// (a workflow is not a person: an agent takes it with "Guida tu").
 			owner := actor
@@ -377,6 +486,15 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		if c, ok := changes["category"]; ok {
 			if _, err := tx.Exec(ctx, `UPDATE tickets SET category = $2 WHERE id = $1`, id, c); err != nil {
+				return err
+			}
+		}
+		if _, ok := changes["fields"]; ok {
+			raw, err := json.Marshal(fields)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET fields = $2 WHERE id = $1`, id, raw); err != nil {
 				return err
 			}
 		}
@@ -517,10 +635,13 @@ func (s *Service) decorate(t *Ticket, cfg Config) {
 	if t.Swarm == nil {
 		t.Swarm = []string{}
 	}
+	if t.Fields == nil {
+		t.Fields = map[string]string{}
+	}
 	wf := cfg.workflow(t.Type)
 	t.Stage = currentStage(wf, *t)
 	for i, ev := range t.History {
-		t.History[i].Label = historyLabel(t.Type, ev)
+		t.History[i].Label = historyLabel(wf, ev)
 	}
 	in := slaInput(cfg, t)
 	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
@@ -584,19 +705,19 @@ func currentStage(w Workflow, t Ticket) string {
 	return w.stageForStatus(t.Status)
 }
 
-// historyLabel names a past stage, looking it up in either model before
-// falling back to the stage its status implies.
-func historyLabel(typ string, ev StatusEvent) string {
+// historyLabel names a past stage, looking it up in the current process,
+// then in the ready processes of both models, before falling back to the
+// stage its status implies.
+func historyLabel(cur Workflow, ev StatusEvent) string {
+	if s, ok := cur.Stage(ev.Stage); ok {
+		return s.Label
+	}
 	for _, mode := range []string{ModeITIL, ModeSwarming} {
-		w := WorkflowFor(typ, mode)
-		for _, s := range w.Stages {
-			if s.Key == ev.Stage {
-				return s.Label
-			}
+		if s, ok := WorkflowFor(cur.Type, mode).Stage(ev.Stage); ok {
+			return s.Label
 		}
 	}
-	w := WorkflowFor(typ, ModeITIL)
-	return stageLabel(w, w.stageForStatus(ev.Status))
+	return stageLabel(cur, cur.stageForStatus(ev.Status))
 }
 
 func stageLabel(w Workflow, key string) string {

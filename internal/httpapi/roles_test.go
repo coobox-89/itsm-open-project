@@ -145,7 +145,7 @@ func TestRolesOnEveryAPI(t *testing.T) {
 	}
 
 	// Agent: tickets yes, console no. Admin: console yes.
-	if code, _ := do(t, h, agent, "PATCH", "/api/v1/tickets/"+mineID, map[string]any{"status": "in_progress"}); code != 200 {
+	if code, _ := do(t, h, agent, "PATCH", "/api/v1/tickets/"+mineID, map[string]any{"priority": 2}); code != 200 {
 		t.Fatalf("agent update: %d", code)
 	}
 	if code, _ := do(t, h, agent, "GET", "/api/v1/admin/settings", nil); code != 403 {

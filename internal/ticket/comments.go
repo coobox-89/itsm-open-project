@@ -28,8 +28,8 @@ type CommentInput struct {
 	FromRequester bool `json:"-"`
 }
 
-// AddComment stores a reply or a note. The first reply to a new ticket
-// moves it to "in progress", as taking charge of it.
+// AddComment stores a reply or a note. The first reply of the service desk
+// takes charge of the ticket: it is the "presa in carico" of the triage.
 func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in CommentInput) (Ticket, error) {
 	in.Body = strings.TrimSpace(in.Body)
 	if in.Body == "" || len(in.Body) > 20000 {
@@ -41,13 +41,13 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 	if in.Kind != "reply" && in.Kind != "note" {
 		return Ticket{}, ValidationError{"tipo non valido: reply o note"}
 	}
-	var status string
+	var acked bool
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		status = cur.Status
+		acked = cur.Fields["acknowledgedBy"] != "" || cur.Status == "resolved" || cur.Status == "closed"
 		if _, err := tx.Exec(ctx, `INSERT INTO ticket_comments (tenant_id, ticket_id, author, kind, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`,
 			tenantID, id, actor, in.Kind, in.Body, s.Now()); err != nil {
 			return err
@@ -60,9 +60,8 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 	if err != nil {
 		return Ticket{}, err
 	}
-	if in.Kind == "reply" && status == "new" && !in.FromRequester {
-		next := "in_progress"
-		if _, err := s.Update(ctx, tenantID, actor, id, UpdateInput{Status: &next}); err != nil {
+	if in.Kind == "reply" && !acked && !in.FromRequester {
+		if _, err := s.Update(ctx, tenantID, actor, id, UpdateInput{Take: true}); err != nil {
 			return Ticket{}, err
 		}
 	}

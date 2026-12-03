@@ -654,6 +654,40 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/OutboundEmail" } }
                   smtp: { type: boolean, description: Vero se un server SMTP consegna le email }
 
+  /admin/processes/{type}:
+    parameters:
+      - { name: type, in: path, required: true, schema: { $ref: "#/components/schemas/TicketType" } }
+      - name: mode
+        in: query
+        description: Modello del processo; senza, quello attivo
+        schema: { $ref: "#/components/schemas/WorkflowMode" }
+    get:
+      summary: Processo di un tipo di ticket, come lo disegna il designer (admin)
+      operationId: getProcess
+      responses:
+        "200": { description: Processo compilato, content: { application/json: { schema: { $ref: "#/components/schemas/Workflow" } } } }
+        "404": { description: Tipo non valido }
+    put:
+      summary: Salva il processo di un tipo di ticket; riconfigura fasi, form e passaggi (admin)
+      operationId: saveProcess
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [graph]
+              properties:
+                graph: { $ref: "#/components/schemas/ProcessGraph" }
+      responses:
+        "200": { description: Processo salvato, content: { application/json: { schema: { $ref: "#/components/schemas/Workflow" } } } }
+        "422": { description: Processo non valido, con il blocco da correggere }
+    delete:
+      summary: Torna al processo predefinito ITIL del tipo di ticket (admin)
+      operationId: resetProcess
+      responses:
+        "200": { description: Processo predefinito, content: { application/json: { schema: { $ref: "#/components/schemas/Workflow" } } } }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -898,8 +932,59 @@ components:
         label: { type: string }
         status: { $ref: "#/components/schemas/Status" }
         hint: { type: string }
-        next: { type: array, items: { type: string }, description: Fasi raggiungibili da questa }
+        next: { type: array, items: { type: string }, description: Fasi raggiungibili da questa attraverso condizioni e azioni }
         swarm: { type: boolean, description: Fase in cui lavora lo sciame }
+        kind: { type: string, enum: [triage, swarm, approval], description: Triage con i suoi controlli, sciame o approvazione in attesa }
+        show: { type: array, items: { type: string }, description: Campi ITIL mostrati nella fase }
+        require: { type: array, items: { type: string }, description: Campi obbligatori per completare la fase }
+        entry: { type: array, items: { type: string }, description: Campi obbligatori per entrare nella fase }
+        checklist: { type: array, items: { type: string, enum: [ack, category, priority, assignee] }, description: Controlli del triage }
+        auto: { type: boolean, description: La fase prosegue da sola quando è completa }
+        autoCloseDays: { type: integer, description: Chiusura automatica dopo questi giorni }
+    FieldDef:
+      type: object
+      required: [key, label, kind]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        kind: { type: string, enum: [text, textarea, select, bool, number, date, datetime, group, person, ticket, tickets, system] }
+        help: { type: string }
+        mode: { $ref: "#/components/schemas/WorkflowMode" }
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              value: { type: string }
+              label: { type: string }
+              approval: { type: boolean, description: L'elemento del catalogo richiede approvazione }
+    ProcessGraph:
+      type: object
+      description: >-
+        Il processo disegnato nel designer. Blocchi start, stage, decision (uscite yes e no; mode manual o auto con field, op e value),
+        approval (uscite approved e rejected), email, notify, assign, set_field, note, convert (verso un altro tipo) e create_ticket.
+        I destinatari sono requester, assignee, admin, agents, field:chiave o un indirizzo email.
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: { type: string }
+              type: { type: string, enum: [start, stage, decision, approval, email, notify, assign, set_field, note, convert, create_ticket] }
+              position: { type: object, properties: { x: { type: number }, y: { type: number } } }
+              data: { type: object, additionalProperties: { type: string } }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [id, source, target]
+            properties:
+              id: { type: string }
+              source: { type: string }
+              sourceHandle: { type: string }
+              target: { type: string }
     Workflow:
       type: object
       required: [type, label, prefix, stages]
@@ -907,7 +992,11 @@ components:
         type: { $ref: "#/components/schemas/TicketType" }
         label: { type: string }
         prefix: { type: string, enum: [INC, REQ, PRB, CHG] }
+        mode: { $ref: "#/components/schemas/WorkflowMode" }
         stages: { type: array, items: { $ref: "#/components/schemas/Stage" }, description: La prima è la fase iniziale }
+        fields: { type: array, items: { $ref: "#/components/schemas/FieldDef" }, description: Campi ITIL del tipo nel modello }
+        custom: { type: boolean, description: Il processo è stato modificato nel designer }
+        graph: { $ref: "#/components/schemas/ProcessGraph" }
     CreateTicket:
       type: object
       required: [title]
@@ -917,8 +1006,9 @@ components:
         description: { type: string }
         requester: { type: string }
         category: { type: string }
-        priority: { type: integer, minimum: 1, maximum: 4, default: 3 }
+        priority: { type: integer, minimum: 1, maximum: 4, default: 3, description: Con impatto e urgenza la calcola la matrice ITIL }
         assignee: { type: string }
+        fields: { type: object, additionalProperties: { type: string }, description: Campi ITIL del tipo di ticket }
     UpdateTicket:
       type: object
       properties:
@@ -929,6 +1019,9 @@ components:
         priority: { type: integer, minimum: 1, maximum: 4 }
         category: { type: string }
         assignee: { type: string, description: In modalità swarming è l'owner dello sciame }
+        fields: { type: object, additionalProperties: { type: string }, description: Campi ITIL da cambiare; un valore vuoto li cancella }
+        take: { type: boolean, description: Presa in carico da parte di chi scrive }
+        answers: { type: object, additionalProperties: { type: string, enum: [yes, no] }, description: Risposte alle domande del processo incontrate verso la nuova fase }
     Ticket:
       type: object
       required: [id, key, type, title, status, stage, priority, sla, xla, history, swarm]
@@ -945,6 +1038,7 @@ components:
         stage: { type: string, description: Fase del workflow nel modello attivo }
         assignee: { type: string }
         swarm: { type: array, items: { type: string }, description: Esperti nello sciame oltre all'owner }
+        fields: { type: object, additionalProperties: { type: string }, description: Campi ITIL del ticket }
         reopened: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }

@@ -183,10 +183,11 @@ func (s *Service) Runs(ctx context.Context, tenantID, automationID, ticketID str
 		return out, nil
 	}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT r.id, r.automation_id, a.name, r.ticket_id,
+		rows, err := tx.Query(ctx, `SELECT r.id, coalesce(r.automation_id::text, ''), coalesce(a.name, 'Processo ' || CASE r.process
+					WHEN 'request' THEN 'Service request' WHEN 'problem' THEN 'Problem' WHEN 'change' THEN 'Change' ELSE 'Incident' END), r.ticket_id,
 				CASE t.type WHEN 'request' THEN 'REQ-' WHEN 'problem' THEN 'PRB-' WHEN 'change' THEN 'CHG-' ELSE 'INC-' END || t.number,
 				r.status, r.node, r.log, r.started_at, r.updated_at
-			FROM automation_runs r JOIN automations a ON a.id = r.automation_id JOIN tickets t ON t.id = r.ticket_id
+			FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id JOIN tickets t ON t.id = r.ticket_id
 			WHERE ($1 = '' OR r.automation_id::text = $1) AND ($2 = '' OR r.ticket_id::text = $2)
 			ORDER BY r.started_at DESC LIMIT $3`, automationID, ticketID, limit)
 		if err != nil {
@@ -213,6 +214,13 @@ func (s *Service) Runs(ctx context.Context, tenantID, automationID, ticketID str
 // Failures are logged on the run, never returned to the person who changed
 // the ticket.
 func (s *Service) OnTicketEvent(ctx context.Context, tenantID string, ev ticket.Event) {
+	if ev.Kind == ticket.EventCreated {
+		// A new ticket whose first stage moves on by itself (a catalog
+		// request that needs approval) starts its process right away.
+		if _, err := s.autoAdvance(ctx, tenantID, ev.Ticket, 0); err != nil {
+			slog.Warn("process start", "ticket", ev.Ticket.ID, "err", err)
+		}
+	}
 	list, err := s.List(ctx, tenantID)
 	if err != nil {
 		slog.Error("automations: load", "err", err)
@@ -258,6 +266,10 @@ type runState struct {
 	failed     bool
 	steps      int
 	vars       map[string]string
+	// process marks the runs of a ticket type's process.
+	process   bool
+	lastNode  string
+	landError error
 }
 
 func (s *Service) start(ctx context.Context, tenantID string, a Automation, t ticket.Ticket) error {

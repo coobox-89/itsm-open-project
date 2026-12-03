@@ -22,10 +22,51 @@ func mustCreate(t *testing.T, svc *ticket.Service, tenant string, in ticket.Crea
 	return tk
 }
 
+// setStatus drives a ticket through its process, along the shortest way,
+// until it has the given status. It moves quietly, so the stage
+// requirements (covered by the process tests) do not get in the way of the
+// list tests.
 func setStatus(t *testing.T, svc *ticket.Service, tenant, id, status string) {
 	t.Helper()
-	if _, err := svc.Update(context.Background(), tenant, "test", id, ticket.UpdateInput{Status: &status}); err != nil {
+	ctx := context.Background()
+	tk, err := svc.Get(ctx, tenant, id)
+	if err != nil {
 		t.Fatal(err)
+	}
+	wf, err := svc.TenantWorkflow(ctx, tenant, tk.Type)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := map[string]string{tk.Stage: ""}
+	queue, goal := []string{tk.Stage}, ""
+	for len(queue) > 0 && goal == "" {
+		cur := queue[0]
+		queue = queue[1:]
+		st, _ := wf.Stage(cur)
+		for _, n := range st.Next {
+			ns, _ := wf.Stage(n)
+			if _, seen := prev[n]; seen || ns.Kind == "approval" {
+				continue
+			}
+			prev[n] = cur
+			if ns.Status == status {
+				goal = n
+				break
+			}
+			queue = append(queue, n)
+		}
+	}
+	if goal == "" {
+		t.Fatalf("no way to %s from %s", status, tk.Stage)
+	}
+	var path []string
+	for k := goal; k != tk.Stage; k = prev[k] {
+		path = append([]string{k}, path...)
+	}
+	for _, st := range path {
+		if _, err := svc.Update(ticket.Quiet(ctx), tenant, "test", id, ticket.UpdateInput{Stage: &st}); err != nil {
+			t.Fatalf("to %s: %v", st, err)
+		}
 	}
 }
 

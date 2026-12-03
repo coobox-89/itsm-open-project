@@ -1,5 +1,5 @@
-// Package worker runs background jobs. In this slice it watches SLA
-// breaches; email intake, notifications and AI jobs join it later.
+// Package worker runs background jobs: it watches SLA breaches and closes
+// the tickets whose process closes them after some days.
 package worker
 
 import (
@@ -33,6 +33,9 @@ func (w *Worker) Run(ctx context.Context) {
 	for {
 		if err := w.scanBreaches(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("sla scan failed", "err", err)
+		}
+		if err := w.autoClose(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("auto close failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -73,6 +76,29 @@ func (w *Worker) scanBreaches(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// autoClose closes the tickets that stayed long enough in a stage with
+// automatic closure, such as the resolution of an incident after three days.
+func (w *Worker) autoClose(ctx context.Context) error {
+	rows, err := w.Pool.Query(ctx, `SELECT id FROM tenants`)
+	if err != nil {
+		return err
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, tenantID := range tenants {
+		n, err := w.Tickets.AutoClose(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.Info("tickets closed automatically", "tenant", tenantID, "count", n)
 		}
 	}
 	return nil

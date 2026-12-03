@@ -12,12 +12,49 @@ export interface Stage {
   hint: string;
   next: string[];
   swarm?: boolean;
+  kind?: "triage" | "swarm" | "approval";
+  show: string[];
+  require: string[];
+  entry: string[];
+  checklist: string[];
+  auto?: boolean;
+  autoCloseDays?: number;
+}
+export type FieldKind = "text" | "textarea" | "select" | "bool" | "number" | "date" | "datetime" | "group" | "person" | "ticket" | "tickets" | "system";
+export interface FieldDef {
+  key: string;
+  label: string;
+  kind: FieldKind;
+  help?: string;
+  mode?: WorkflowMode;
+  options?: { value: string; label: string; approval?: boolean }[];
+}
+export type PNodeType = "start" | "stage" | "decision" | "approval" | "email" | "notify" | "assign" | "set_field" | "note" | "convert" | "create_ticket";
+export interface PNode {
+  id: string;
+  type: PNodeType;
+  position: { x: number; y: number };
+  data: Record<string, string>;
+}
+export interface PEdge {
+  id: string;
+  source: string;
+  sourceHandle?: string;
+  target: string;
+}
+export interface ProcessGraph {
+  nodes: PNode[];
+  edges: PEdge[];
 }
 export interface Workflow {
   type: TicketType;
   label: string;
   prefix: string;
+  mode: WorkflowMode;
   stages: Stage[];
+  fields: FieldDef[];
+  custom: boolean;
+  graph: ProcessGraph;
 }
 export interface Workflows {
   mode: WorkflowMode;
@@ -36,6 +73,7 @@ export interface Ticket {
   status: Status;
   stage: string;
   swarm: string[];
+  fields: Record<string, string>;
   assignee: string;
   reopened: number;
   createdAt: string;
@@ -458,10 +496,29 @@ export const api = {
   saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
   deleteView: (id: string) => call<void>("DELETE", `/views/${id}`),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
-  create: (t: { type: string; title: string; description: string; requester: string; category?: string; priority?: number; assignee?: string }) =>
-    call<Ticket>("POST", "/tickets", t),
-  update: (id: string, u: { stage?: string; status?: Status; priority?: number; category?: string; assignee?: string }) =>
-    call<Ticket>("PATCH", `/tickets/${id}`, u),
+  create: (t: {
+    type: string;
+    title: string;
+    description: string;
+    requester: string;
+    category?: string;
+    priority?: number;
+    assignee?: string;
+    fields?: Record<string, string>;
+  }) => call<Ticket>("POST", "/tickets", t),
+  update: (
+    id: string,
+    u: {
+      stage?: string;
+      status?: Status;
+      priority?: number;
+      category?: string;
+      assignee?: string;
+      fields?: Record<string, string>;
+      take?: boolean;
+      answers?: Record<string, string>;
+    },
+  ) => call<Ticket>("PATCH", `/tickets/${id}`, u),
   workflows: (preview?: WorkflowMode) => call<Workflows>("GET", `/workflows${preview ? `?preview=${preview}` : ""}`),
   joinSwarm: (id: string, member: string) => call<Ticket>("POST", `/tickets/${id}/swarm`, { member }),
   leaveSwarm: (id: string, member: string) => call<Ticket>("DELETE", `/tickets/${id}/swarm?member=${encodeURIComponent(member)}`),
@@ -489,6 +546,9 @@ export const api = {
   deleteAIConnection: (id: string) => call<void>("DELETE", `/admin/ai/connections/${id}`),
   testAIConnection: (id: string) => call<AITestResult>("POST", `/admin/ai/connections/${id}/test`),
   activateAI: (id: string) => call<Items<AIConnection>>("POST", "/admin/ai/active", { id }).then((r) => r.items),
+  process: (type: TicketType, mode: WorkflowMode) => call<Workflow>("GET", `/admin/processes/${type}?mode=${mode}`),
+  saveProcess: (type: TicketType, mode: WorkflowMode, graph: ProcessGraph) => call<Workflow>("PUT", `/admin/processes/${type}?mode=${mode}`, { graph }),
+  resetProcess: (type: TicketType, mode: WorkflowMode) => call<Workflow>("DELETE", `/admin/processes/${type}?mode=${mode}`),
   automations: () => call<Items<Automation>>("GET", "/admin/automations").then((r) => r.items),
   automationTemplates: () => call<Items<AutomationTemplate>>("GET", "/admin/automations/templates").then((r) => r.items),
   saveAutomation: (a: { name: string; enabled: boolean; graph: FlowGraph }, id?: string) =>

@@ -1,7 +1,7 @@
 // The everyday work of the service desk on the demo data: search, the
 // assistant, replies and notes, the survey, new tickets and the admin console.
 const { test, expect } = require("@playwright/test");
-const { signIn, open, watchErrors } = require("./helpers");
+const { signIn, open, walk, watchErrors } = require("./helpers");
 
 test("service desk: ricerca, assistente, ticket e console admin", async ({ page }) => {
   const errors = watchErrors(page);
@@ -49,18 +49,35 @@ test("service desk: ricerca, assistente, ticket e console admin", async ({ page 
     const main = page.locator("main");
     await expect(main).toContainText("Rete e VPN");
     await expect(main).toContainText("Risposta al richiedente");
-    await expect(main).toContainText("Primo livello");
+    await expect(main).toContainText("Preso in carico da Giulia Ferri");
 
     await page.getByRole("button", { name: /Nota interna/ }).click();
     await page.getByLabel("Nota interna").fill("Verificato il server RADIUS.");
     await page.getByRole("button", { name: /Salva nota/ }).click();
     await expect(main).toContainText("Verificato il server RADIUS.");
 
-    await page.locator("main select").first().selectOption({ label: "Marta Colombo · Reti" });
-    await expect(page.locator("main select").first()).toHaveValue("Marta Colombo");
-    await page.getByRole("button", { name: "Risolto" }).click();
+    await page.getByLabel("Assegnato a").selectOption({ label: "Marta Colombo · Reti" });
+    await expect(page.getByLabel("Assegnato a")).toHaveValue("Marta Colombo");
+
+    // Triage and diagnosis of the ITIL incident process, then the resolution from the page.
+    const id = page.url().split("/ticket/")[1];
+    await walk(page, id, [
+      { stage: "triage" },
+      { fields: { impact: "2", urgency: "2", group: "Reti" } },
+      { stage: "diagnosis", answers: { d_sr: "no" } },
+      { fields: { symptoms: "Errore di autenticazione dopo il cambio password" } },
+      { stage: "investigation", answers: { d_func: "no", d_info: "no" } },
+    ]);
+    await page.reload();
+    await page.getByRole("button", { name: "Risoluzione" }).click();
+    const entry = page.getByRole("dialog", { name: "Per passare a Risoluzione" });
+    await entry.getByLabel("Codice di chiusura").selectOption("solved");
+    await entry.getByLabel("Soluzione applicata").fill("Sincronizzata la password sul RADIUS.");
+    await entry.getByRole("button", { name: /Conferma e passa a Risoluzione/ }).click();
+    await expect(page.locator("[aria-current=step]")).toHaveText("Risoluzione");
     await page.getByRole("button", { name: "5 su 5" }).click();
-    await page.getByRole("button", { name: "Invia risposta", exact: true }).click();
+    const survey = page.locator("form", { has: page.getByRole("button", { name: "5 su 5" }) });
+    await survey.getByRole("button", { name: "Invia risposta", exact: true }).click();
     await expect(main).toContainText("Aggiorna risposta");
   });
 

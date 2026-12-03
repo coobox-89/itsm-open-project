@@ -131,6 +131,9 @@ func New(o Options) http.Handler {
 				r.Delete("/automations/{id}", h.deleteAutomation)
 				r.Get("/automations/{id}/runs", h.automationRuns)
 				r.Get("/outbox", h.outbox)
+				r.Get("/processes/{type}", h.getProcess)
+				r.Put("/processes/{type}", h.saveProcess)
+				r.Delete("/processes/{type}", h.resetProcess)
 			})
 		})
 	})
@@ -283,7 +286,14 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	t, err := h.o.Tickets.Update(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	var t ticket.Ticket
+	var err error
+	if h.o.Automations != nil {
+		// Stage moves go through the process: its decisions and actions run.
+		t, err = h.o.Automations.Move(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	} else {
+		t, err = h.o.Tickets.Update(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "id"), in)
+	}
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -298,8 +308,12 @@ func (h *handlers) workflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ?preview=swarming shows another model before the admin switches to it.
-	if p := r.URL.Query().Get("preview"); ticket.ValidMode(p) {
-		mode, wfs = p, ticket.Workflows(p)
+	if p := r.URL.Query().Get("preview"); ticket.ValidMode(p) && p != mode {
+		mode = p
+		if wfs, err = h.o.Tickets.ModeWorkflows(r.Context(), tenantFrom(r), p); err != nil {
+			fail(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"mode": mode, "items": wfs})
 }

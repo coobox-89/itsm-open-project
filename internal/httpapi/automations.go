@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/coobox-89/itsm-open-project/internal/automation"
+	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
 // failAuto maps the errors of the automation service, then falls back to fail.
@@ -220,4 +221,65 @@ func (h *handlers) readNotifications(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) automationTemplates(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	writeJSON(w, http.StatusOK, map[string]any{"items": automation.Templates(p.Name, p.Email, "")})
+}
+
+// processMode is the model a process request is about: the one asked, or
+// the tenant's current one.
+func (h *handlers) processMode(r *http.Request) (string, error) {
+	if m := r.URL.Query().Get("mode"); m != "" {
+		if !ticket.ValidMode(m) {
+			return "", ticket.ValidationError{Msg: "modello non valido: usa itil o swarming"}
+		}
+		return m, nil
+	}
+	mode, _, err := h.o.Tickets.TenantWorkflows(r.Context(), tenantFrom(r))
+	return mode, err
+}
+
+func (h *handlers) getProcess(w http.ResponseWriter, r *http.Request) {
+	mode, err := h.processMode(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	wf, err := h.o.Tickets.Process(r.Context(), tenantFrom(r), chi.URLParam(r, "type"), mode)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, wf)
+}
+
+func (h *handlers) saveProcess(w http.ResponseWriter, r *http.Request) {
+	mode, err := h.processMode(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var in struct {
+		Graph ticket.ProcessGraph `json:"graph"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	wf, err := h.o.Tickets.SaveProcess(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "type"), mode, in.Graph)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, wf)
+}
+
+func (h *handlers) resetProcess(w http.ResponseWriter, r *http.Request) {
+	mode, err := h.processMode(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	wf, err := h.o.Tickets.ResetProcess(r.Context(), tenantFrom(r), actor(r), chi.URLParam(r, "type"), mode)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, wf)
 }
