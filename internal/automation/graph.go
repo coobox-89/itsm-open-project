@@ -8,6 +8,8 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+
+	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
 // Graph is the drawing saved by the editor, in the shape the canvas uses.
@@ -91,7 +93,7 @@ func (g Graph) Validate() error {
 		switch n.Type {
 		case Trigger:
 			triggers++
-			if e := d("event"); e != "created" && e != "stage_changed" {
+			if !triggerEvents[d("event")] {
 				return invalid(n, "scegli l'evento che avvia il workflow")
 			}
 		case Condition:
@@ -230,4 +232,10 @@ func (g Graph) next(id, handle string) []Node {
 		}
 	}
 	return out
+}
+
+// triggerEvents are the ticket events a workflow can start from.
+var triggerEvents = map[string]bool{
+	ticket.EventCreated: true, ticket.EventStageChanged: true, ticket.EventAssigned: true,
+	ticket.EventCommented: true, ticket.EventSLAAtRisk: true, ticket.EventSLABreached: true,
 }

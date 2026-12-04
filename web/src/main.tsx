@@ -50,13 +50,17 @@ function Root() {
   const signedIn = (s: AuthSession) => {
     saveToken(s.access_token, s.expires_in);
     setNotice("");
-    if (!window.location.hash || window.location.hash === "#/oauth") history.replaceState(null, "", "#/");
+    if (!window.location.hash || window.location.hash === "#/oauth" || window.location.hash.startsWith("#/password/")) history.replaceState(null, "", "#/");
+    setHash(window.location.hash);
     setToken(s.access_token);
   };
 
   // The approver opens the email link without signing in.
   const approval = hash.match(/^#\/approvazione\/([^/?]+)/);
   if (approval) return <PublicApproval token={decodeURIComponent(approval[1]!)} />;
+  // An invite or a password reset opens the form to choose the password.
+  const password = hash.match(/^#\/password\/([^/?]+)/);
+  if (password) return <Login key={password[1]} onSignedIn={signedIn} notice="" passwordToken={decodeURIComponent(password[1]!)} />;
   if (!token) return <Login onSignedIn={signedIn} notice={notice} />;
   return (
     <StoreProvider key={token}>

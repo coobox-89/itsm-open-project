@@ -33,7 +33,13 @@ type Person struct {
 	Team   string   `json:"team"`
 	Skills []string `json:"skills"`
 	Active bool     `json:"active"`
-	Open   int      `json:"open"` // open tickets assigned to this person
+	// Manager names the person who approves this person's requests.
+	Manager string `json:"manager"`
+	Open    int    `json:"open"` // open tickets assigned to this person
+	// Access tells whether the person can sign in: "active", "invited"
+	// (no password yet) or "none". It is filled by the API, never saved.
+	Access      string     `json:"access,omitempty"`
+	LastLoginAt *time.Time `json:"lastLoginAt,omitempty"`
 }
 
 // AuditEvent is one entry of the tamper-evident log.
@@ -165,7 +171,7 @@ func (s *Service) DeleteCategory(ctx context.Context, tenantID, actor, id string
 func (s *Service) People(ctx context.Context, tenantID string) ([]Person, error) {
 	out := []Person{}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.email, p.role, p.team, p.skills, p.active,
+		rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.email, p.role, p.team, p.skills, p.active, p.manager,
 				(SELECT count(*) FROM tickets t WHERE t.assignee = p.name AND t.status NOT IN ('resolved', 'closed'))
 			FROM people p ORDER BY p.role, p.name`)
 		if err != nil {
@@ -174,7 +180,7 @@ func (s *Service) People(ctx context.Context, tenantID string) ([]Person, error)
 		defer rows.Close()
 		for rows.Next() {
 			var p Person
-			if err := rows.Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Open); err != nil {
+			if err := rows.Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager, &p.Open); err != nil {
 				return err
 			}
 			out = append(out, p)
@@ -188,6 +194,11 @@ func (p *Person) normalize() error {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Email = strings.ToLower(strings.TrimSpace(p.Email))
 	p.Team = strings.TrimSpace(p.Team)
+	p.Manager = strings.TrimSpace(p.Manager)
+	p.Access, p.LastLoginAt = "", nil
+	if len(p.Manager) > 120 {
+		return ValidationError{"il nome del responsabile è troppo lungo"}
+	}
 	if p.Name == "" || len(p.Name) > 120 {
 		return ValidationError{"il nome è obbligatorio"}
 	}
@@ -222,8 +233,8 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
 		if p.ID == "" {
-			err = tx.QueryRow(ctx, `INSERT INTO people (tenant_id, name, email, role, team, skills, active) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-				tenantID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active).Scan(&p.ID)
+			err = tx.QueryRow(ctx, `INSERT INTO people (tenant_id, name, email, role, team, skills, active, manager) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+				tenantID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager).Scan(&p.ID)
 		} else {
 			if !looksLikeUUID(p.ID) {
 				return ErrNotFound
@@ -234,8 +245,8 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 				return ErrNotFound
 			}
 			if err == nil {
-				_, err = tx.Exec(ctx, `UPDATE people SET name = $2, email = $3, role = $4, team = $5, skills = $6, active = $7 WHERE id = $1`,
-					p.ID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active)
+				_, err = tx.Exec(ctx, `UPDATE people SET name = $2, email = $3, role = $4, team = $5, skills = $6, active = $7, manager = $8 WHERE id = $1`,
+					p.ID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager)
 			}
 			if err == nil && old != p.Name {
 				// Keep assigned tickets and swarms attached to the renamed person.
@@ -243,12 +254,32 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 				if err == nil {
 					_, err = tx.Exec(ctx, `UPDATE ticket_swarm SET member = $2 WHERE member = $1`, old, p.Name)
 				}
+				if err == nil {
+					_, err = tx.Exec(ctx, `UPDATE people SET manager = $2 WHERE manager = $1`, old, p.Name)
+				}
 			}
 		}
 		if err != nil {
 			return uniqueViolation(err, "esiste già una persona con questa email")
 		}
 		return db.Audit(ctx, tx, tenantID, actor, "person.saved", "person", p.ID, map[string]any{"name": p.Name, "role": p.Role, "active": p.Active})
+	})
+	return p, err
+}
+
+// Person returns one person of the directory.
+func (s *Service) Person(ctx context.Context, tenantID, id string) (Person, error) {
+	var p Person
+	if !looksLikeUUID(id) {
+		return p, ErrNotFound
+	}
+	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT id, name, email, role, team, skills, active, manager FROM people WHERE id = $1`, id).
+			Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
 	})
 	return p, err
 }

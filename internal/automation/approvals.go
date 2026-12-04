@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,39 @@ func (s *Service) askApproval(ctx context.Context, rs *runState, n Node, t ticke
 	return s.notify(ctx, rs.tenant, email, "Approvazione richiesta: "+t.Key, t.Title, "#/approvazioni")
 }
 
+// followProcessApproval links an approval block of a workflow to the
+// approval the ticket's process is waiting for, if any. It returns who was
+// asked, or "" when there is nothing to follow.
+func (s *Service) followProcessApproval(ctx context.Context, rs *runState, n Node, t ticket.Ticket) (string, error) {
+	var id, name, email string
+	err := db.InTenant(ctx, s.Pool, rs.tenant, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT p.id, p.approver_name, p.approver_email FROM approvals p JOIN automation_runs r ON r.id = p.run_id
+			WHERE p.ticket_id = $1 AND p.status = 'pending' AND r.automation_id IS NULL AND p.follows IS NULL
+			ORDER BY p.created_at DESC LIMIT 1`, t.ID).Scan(&id, &name, &email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, hash, err := newToken() // never sent: only the process approval has a link
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO approvals (tenant_id, run_id, ticket_id, node, approver_name, approver_email, message, token_hash, created_at, follows)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			rs.tenant, rs.id, t.ID, n.ID, name, email, render(n.Data["message"], t, rs.vars, s.PublicURL), hash, s.now(), id)
+		return err
+	})
+	if err != nil || id == "" {
+		return "", err
+	}
+	if name == "" {
+		name = email
+	}
+	return name, nil
+}
+
 const approvalSelect = `SELECT p.id, p.ticket_id,
 		CASE t.type WHEN 'request' THEN 'REQ-' WHEN 'problem' THEN 'PRB-' WHEN 'change' THEN 'CHG-' ELSE 'INC-' END || t.number,
 		t.title, t.description, t.requester, t.category, coalesce(a.name, 'Processo ' || CASE r.process
@@ -147,7 +181,7 @@ func (s *Service) ApprovalByToken(ctx context.Context, token string) (Approval, 
 	}
 	var list []Approval
 	err := db.InTenant(ctx, s.Pool, tenant, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, approvalSelect+`WHERE p.token_hash = $1`, hashSecret(secret))
+		rows, err := tx.Query(ctx, approvalSelect+`WHERE p.token_hash = $1 AND p.follows IS NULL`, hashSecret(secret))
 		if err != nil {
 			return err
 		}
@@ -184,7 +218,7 @@ func (s *Service) DecideByToken(ctx context.Context, token string, dec Decision)
 func (s *Service) Approvals(ctx context.Context, tenantID, email string) ([]Approval, error) {
 	var out []Approval
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, approvalSelect+`WHERE lower(p.approver_email) = lower($1)
+		rows, err := tx.Query(ctx, approvalSelect+`WHERE lower(p.approver_email) = lower($1) AND p.follows IS NULL
 			ORDER BY p.status <> 'pending', p.created_at DESC LIMIT 100`, strings.TrimSpace(email))
 		if err != nil {
 			return err
@@ -202,7 +236,7 @@ func (s *Service) TicketApprovals(ctx context.Context, tenantID, ticketID string
 		return out, nil
 	}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, approvalSelect+`WHERE p.ticket_id = $1 ORDER BY p.created_at`, ticketID)
+		rows, err := tx.Query(ctx, approvalSelect+`WHERE p.ticket_id = $1 AND p.follows IS NULL ORDER BY p.created_at`, ticketID)
 		if err != nil {
 			return err
 		}
@@ -220,7 +254,7 @@ func (s *Service) DecideAsUser(ctx context.Context, tenantID, id, email, name st
 	}
 	var owner string
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT approver_email FROM approvals WHERE id = $1`, id).Scan(&owner)
+		return tx.QueryRow(ctx, `SELECT approver_email FROM approvals WHERE id = $1 AND follows IS NULL`, id).Scan(&owner)
 	})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !strings.EqualFold(owner, strings.TrimSpace(email))) {
 		return Approval{}, ErrNotFound
@@ -252,7 +286,7 @@ func (s *Service) decide(ctx context.Context, tenantID, where, arg, by string, d
 	var id, runID, node, ticketID string
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `UPDATE approvals SET status = $2, comment = $3, decided_by = $4, decided_at = $5
-			WHERE `+where+` AND status = 'pending' RETURNING id, run_id, node, ticket_id`, arg, status, comment, by, s.now()).
+			WHERE `+where+` AND status = 'pending' AND follows IS NULL RETURNING id, run_id, node, ticket_id`, arg, status, comment, by, s.now()).
 			Scan(&id, &runID, &node, &ticketID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var n int
@@ -274,6 +308,32 @@ func (s *Service) decide(ctx context.Context, tenantID, where, arg, by string, d
 	}
 	if err := s.resume(ctx, tenantID, runID, node, status, comment, by); err != nil {
 		return Approval{}, err
+	}
+	// Workflows that followed this approval get the same answer.
+	var followers [][2]string
+	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE approvals SET status = $2, comment = $3, decided_by = $4, decided_at = $5
+			WHERE follows = $1 AND status = 'pending' RETURNING run_id, node`, id, status, comment, by, s.now())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var f [2]string
+			if err := rows.Scan(&f[0], &f[1]); err != nil {
+				return err
+			}
+			followers = append(followers, f)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return Approval{}, err
+	}
+	for _, f := range followers {
+		if err := s.resume(ctx, tenantID, f[0], f[1], status, comment, by); err != nil {
+			slog.Warn("resume follower", "run", f[0], "err", err)
+		}
 	}
 	var list []Approval
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {

@@ -50,7 +50,18 @@ function summary(type: NodeType, d: Data, stages: Record<string, string>): strin
   switch (type) {
     case "trigger": {
       const what = d.ticketType ? typeLabel[d.ticketType] : "ticket";
-      const base = d.event === "stage_changed" ? `Un ${what} passa ${d.stage ? `a «${stages[d.stage] ?? d.stage}»` : "di fase"}` : `Si apre un ${what}`;
+      const base =
+        d.event === "stage_changed"
+          ? `Un ${what} passa ${d.stage ? `a «${stages[d.stage] ?? d.stage}»` : "di fase"}`
+          : d.event === "assigned"
+            ? `Un ${what} viene assegnato`
+            : d.event === "commented"
+              ? `Arriva una risposta ${d.from === "requester" ? "del richiedente" : d.from === "agent" ? "del service desk" : ""} su un ${what}`
+              : d.event === "sla_at_risk"
+                ? `Lo SLA di un ${what} è a rischio`
+                : d.event === "sla_breached"
+                  ? `Lo SLA di un ${what} scade`
+                  : `Si apre un ${what}`;
       return base + (d.category ? ` · ${d.category}` : "");
     }
     case "condition": {
@@ -500,7 +511,17 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
           {select("event", "Quando", [
             ["created", "Si apre un ticket"],
             ["stage_changed", "Un ticket cambia fase"],
+            ["assigned", "Un ticket viene assegnato"],
+            ["commented", "Arriva una risposta sul ticket"],
+            ["sla_at_risk", "Lo SLA diventa a rischio"],
+            ["sla_breached", "Lo SLA scade"],
           ])}
+          {d.event === "commented" &&
+            select("from", "Da chi", [
+              ["", "Da chiunque"],
+              ["requester", "Dal richiedente"],
+              ["agent", "Dal service desk"],
+            ])}
           {select("ticketType", "Tipo di ticket", [["", "Qualsiasi tipo"], ...types])}
           {select("category", "Categoria", [["", "Qualsiasi categoria"], ...cats])}
           {d.event === "stage_changed" && select("stage", "Nuova fase", [["", "Qualsiasi fase"], ...stageOptions])}

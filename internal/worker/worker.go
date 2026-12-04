@@ -1,5 +1,6 @@
-// Package worker runs background jobs: it watches SLA breaches and closes
-// the tickets whose process closes them after some days.
+// Package worker runs background jobs: it watches the SLA of open tickets,
+// closes the tickets whose process closes them after some days and tries
+// again the emails that could not be delivered.
 package worker
 
 import (
@@ -10,8 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/coobox-89/itsm-open-project/internal/db"
-	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
@@ -20,6 +19,8 @@ type Worker struct {
 	Pool     *pgxpool.Pool
 	Tickets  *ticket.Service
 	Interval time.Duration
+	// RetryEmails, when set, delivers again the emails that failed.
+	RetryEmails func(ctx context.Context, tenantID string) (int, error)
 }
 
 // Run blocks until ctx is cancelled.
@@ -31,12 +32,7 @@ func (w *Worker) Run(ctx context.Context) {
 	defer t.Stop()
 	slog.Info("worker started", "interval", w.Interval)
 	for {
-		if err := w.scanBreaches(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("sla scan failed", "err", err)
-		}
-		if err := w.autoClose(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("auto close failed", "err", err)
-		}
+		w.Tick(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -45,60 +41,65 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// scanBreaches marks newly breached tickets once and writes an audit event.
-// It lists tenants as the platform, then works inside each tenant scope.
-func (w *Worker) scanBreaches(ctx context.Context) error {
+// Tick runs every job once, for every tenant.
+func (w *Worker) Tick(ctx context.Context) {
 	rows, err := w.Pool.Query(ctx, `SELECT id FROM tenants`)
 	if err != nil {
-		return err
+		slog.Error("worker: tenants", "err", err)
+		return
 	}
 	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return err
+		slog.Error("worker: tenants", "err", err)
+		return
 	}
 	for _, tenantID := range tenants {
-		list, err := w.Tickets.List(ctx, tenantID, 200)
-		if err != nil {
-			return err
+		if ctx.Err() != nil {
+			return
 		}
-		for _, t := range list {
-			if t.SLA.State != sla.StateBreached || t.ResolvedAt != nil {
-				continue
+		if err := w.scanSLA(ctx, tenantID); err != nil && ctx.Err() == nil {
+			slog.Error("sla scan failed", "tenant", tenantID, "err", err)
+		}
+		if n, err := w.Tickets.AutoClose(ctx, tenantID); err != nil && ctx.Err() == nil {
+			slog.Error("auto close failed", "tenant", tenantID, "err", err)
+		} else if n > 0 {
+			slog.Info("tickets closed automatically", "tenant", tenantID, "count", n)
+		}
+		if w.RetryEmails != nil {
+			if n, err := w.RetryEmails(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("email retry failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("emails retried", "tenant", tenantID, "count", n)
 			}
-			err := db.InTenant(ctx, w.Pool, tenantID, func(tx pgx.Tx) error {
-				tag, err := tx.Exec(ctx, `UPDATE tickets SET sla_breached_at = now() WHERE id = $1 AND sla_breached_at IS NULL`, t.ID)
-				if err != nil || tag.RowsAffected() == 0 {
-					return err
-				}
-				slog.Info("sla breached", "tenant", tenantID, "ticket", t.Key)
-				return db.Audit(ctx, tx, tenantID, "system", "sla.breached", "ticket", t.ID, map[string]any{"key": t.Key, "priority": t.Priority})
-			})
+		}
+	}
+}
+
+// scanSLA raises, once per ticket, the breach and the at-risk warning of
+// every open ticket of the tenant, page by page.
+func (w *Worker) scanSLA(ctx context.Context, tenantID string) error {
+	for _, view := range []string{"breached", "at_risk"} {
+		kind := ticket.EventSLABreached
+		if view == "at_risk" {
+			kind = ticket.EventSLAAtRisk
+		}
+		for offset := 0; ; offset += 200 {
+			page, err := w.Tickets.Search(ctx, tenantID, ticket.Query{View: view, Limit: 200, Offset: offset, Sort: "oldest"})
 			if err != nil {
 				return err
 			}
-		}
-	}
-	return nil
-}
-
-// autoClose closes the tickets that stayed long enough in a stage with
-// automatic closure, such as the resolution of an incident after three days.
-func (w *Worker) autoClose(ctx context.Context) error {
-	rows, err := w.Pool.Query(ctx, `SELECT id FROM tenants`)
-	if err != nil {
-		return err
-	}
-	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, tenantID := range tenants {
-		n, err := w.Tickets.AutoClose(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			slog.Info("tickets closed automatically", "tenant", tenantID, "count", n)
+			for _, t := range page.Items {
+				raised, err := w.Tickets.RaiseSLA(ctx, tenantID, t, kind)
+				if err != nil {
+					return err
+				}
+				if raised {
+					slog.Info("sla "+view, "tenant", tenantID, "ticket", t.Key)
+				}
+			}
+			if offset+200 >= page.Total {
+				break
+			}
 		}
 	}
 	return nil

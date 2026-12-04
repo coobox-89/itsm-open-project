@@ -145,6 +145,14 @@ func run(cmd string) error {
 		// closes the page meanwhile.
 		auto.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
 	}
+	svc.Notify = auto.SystemNotify
+	auto.Mutes = func(ctx context.Context, tenantID string) automation.Mutes {
+		st, err := adm.Settings(ctx, tenantID)
+		if err != nil {
+			return automation.Mutes{}
+		}
+		return automation.Mutes{Requester: st.Notifications.MuteRequester, Agents: st.Notifications.MuteAgents}
+	}
 	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
 		if err := seed(ctx, pool, svc, adm, auto); err != nil {
 			return err
@@ -156,7 +164,7 @@ func run(cmd string) error {
 
 	errc := make(chan error, 2)
 	if cmd == "all" || cmd == "worker" {
-		w := &worker.Worker{Pool: pool, Tickets: svc}
+		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails}
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {

@@ -136,8 +136,8 @@ export function SLABar({ sla, compact = false }: { sla: Ticket["sla"]; compact?:
   const mounted = useMounted();
   const pct = sla.state === "met" ? 100 : Math.min(sla.percent, 100);
   return (
-    <div className={compact ? "w-40 shrink-0" : "w-full"}>
-      <div className="flex items-baseline justify-between gap-2 text-xs">
+    <div className={compact ? "w-48 shrink-0" : "w-full"}>
+      <div className={`flex items-baseline justify-between gap-2 ${compact ? "text-[11px]" : "text-xs"}`}>
         <span className="flex items-center gap-1.5 whitespace-nowrap font-semibold">
           <span
             className={`h-2 w-2 rounded-full ${sla.state === "breached" ? "animate-pulse-ring" : ""}`}

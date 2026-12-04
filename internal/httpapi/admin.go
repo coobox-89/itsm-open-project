@@ -67,33 +67,6 @@ func (h *handlers) deleteCategory(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handlers) listPeople(w http.ResponseWriter, r *http.Request) {
-	ps, err := h.o.Admin.People(r.Context(), tenantFrom(r))
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": ps})
-}
-
-func (h *handlers) savePerson(w http.ResponseWriter, r *http.Request) {
-	var in admin.Person
-	if !decode(w, r, &in) {
-		return
-	}
-	in.ID = chi.URLParam(r, "id")
-	p, err := h.o.Admin.SavePerson(r.Context(), tenantFrom(r), actor(r), in)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	code := http.StatusOK
-	if chi.URLParam(r, "id") == "" {
-		code = http.StatusCreated
-	}
-	writeJSON(w, code, p)
-}
-
 func (h *handlers) audit(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	ev, err := h.o.Admin.Audit(r.Context(), tenantFrom(r), limit)

@@ -74,6 +74,10 @@ func New(o Options) http.Handler {
 			// The approver answers from the email link without signing in.
 			r.Get("/approvals/token/{token}", h.approvalByToken)
 			r.Post("/approvals/token/{token}/decision", h.decideByToken)
+			// Invites and forgotten passwords: the link sets the password.
+			r.Post("/auth/password/forgot", h.forgotPassword)
+			r.Get("/auth/password/{token}", h.passwordLink)
+			r.Post("/auth/password/{token}", h.setPassword)
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(h.authn)
@@ -85,6 +89,7 @@ func New(o Options) http.Handler {
 			r.Get("/workflows", h.workflows)
 			// Requesters reach these too, limited to their own tickets.
 			r.Get("/tickets", h.listTickets)
+			r.Get("/stats", h.stats)
 			r.Get("/views", h.listViews)
 			r.Post("/views", h.saveView)
 			r.Delete("/views/{id}", h.deleteView)
@@ -122,6 +127,7 @@ func New(o Options) http.Handler {
 				r.Delete("/categories/{id}", h.deleteCategory)
 				r.Post("/people", h.savePerson)
 				r.Put("/people/{id}", h.savePerson)
+				r.Post("/people/{id}/invite", h.invitePerson)
 				r.Get("/audit", h.audit)
 				r.Get("/system", h.system)
 				r.Get("/automations", h.listAutomations)
@@ -202,20 +208,36 @@ func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	q.Limit, _ = strconv.Atoi(v.Get("limit"))
 	q.Offset, _ = strconv.Atoi(v.Get("offset"))
 	p := principal(r)
-	if !p.Can(auth.RoleAgent) {
-		q.Requesters = []string{}
-		for _, who := range []string{p.Name, p.Email} {
-			if who = strings.ToLower(strings.TrimSpace(who)); who != "" {
-				q.Requesters = append(q.Requesters, who)
-			}
-		}
-	}
+	q.Requesters = ownTickets(p)
 	page, err := h.o.Tickets.Search(r.Context(), p.TenantID, q)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+// ownTickets limits a requester to the tickets they opened; nil for agents.
+func ownTickets(p auth.Principal) []string {
+	if p.Can(auth.RoleAgent) {
+		return nil
+	}
+	out := []string{}
+	for _, who := range []string{p.Name, p.Email} {
+		if who = strings.ToLower(strings.TrimSpace(who)); who != "" {
+			out = append(out, who)
+		}
+	}
+	return out
+}
+
+func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
+	st, err := h.o.Tickets.Stats(r.Context(), tenantFrom(r), ownTickets(principal(r)))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (h *handlers) listViews(w http.ResponseWriter, r *http.Request) {
@@ -452,13 +474,19 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ve ticket.ValidationError
 	var ae admin.ValidationError
+	var uv auth.ValidationError
 	switch {
+	case errors.As(err, &uv):
+		writeError(w, http.StatusUnprocessableEntity, uv.Msg)
 	case errors.As(err, &ve):
 		writeError(w, http.StatusUnprocessableEntity, ve.Msg)
 	case errors.As(err, &ae):
 		writeError(w, http.StatusUnprocessableEntity, ae.Msg)
 	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound):
 		writeError(w, http.StatusNotFound, "non trovato")
+	case r.Context().Err() != nil:
+		// The client went away (a page left before the answer): nothing to report.
+		writeError(w, http.StatusServiceUnavailable, "richiesta interrotta")
 	default:
 		slog.Error("request failed", "path", r.URL.Path, "request_id", middleware.GetReqID(r.Context()), "err", err)
 		writeError(w, http.StatusInternalServerError, "errore interno")

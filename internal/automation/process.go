@@ -185,6 +185,7 @@ func (s *Service) runRoute(ctx context.Context, rs *runState, actor string, t ti
 	// The engine checked the requirements of the whole route; its own
 	// changes do not start the event automations a second time.
 	quiet := ticket.Quiet(ctx)
+	rs.actor = actor
 	for _, st := range route {
 		n := st.Node
 		d := func(k string) string { return strings.TrimSpace(n.Data[k]) }
@@ -306,8 +307,15 @@ func (s *Service) processAction(ctx context.Context, rs *runState, n ticket.PNod
 		in := ticket.UpdateInput{}
 		parts := []string{}
 		if who := d("assignee"); who != "" {
-			if who == "requester" || who == "actor" {
+			switch who {
+			case "requester":
 				who = t.Requester
+			case "actor":
+				// Whoever moved the ticket here; a workflow is not a person.
+				who = rs.actor
+				if who == "" || strings.HasPrefix(who, "Processo ") || strings.HasPrefix(who, "Workflow ") {
+					who = t.Assignee
+				}
 			}
 			in.Assignee = &who
 			parts = append(parts, "a "+who)
@@ -394,6 +402,23 @@ func fieldKind(t ticket.Ticket, key string) string {
 // (the person named in a field of the ticket) or an address.
 func (s *Service) resolvePerson(ctx context.Context, tenantID, who string, t ticket.Ticket) (string, string, error) {
 	who = strings.TrimSpace(who)
+	if who == "manager" {
+		// The manager of the requester, from the directory; without one the
+		// first administrator decides, as before managers were recorded.
+		var manager string
+		_ = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT manager FROM people WHERE (lower(name) = lower($1) OR lower(email) = lower($1)) AND active
+				ORDER BY manager = '' LIMIT 1`, strings.TrimSpace(t.Requester)).Scan(&manager)
+		})
+		if manager = strings.TrimSpace(manager); manager != "" && !strings.EqualFold(manager, t.Requester) {
+			email, err := s.resolveEmail(ctx, tenantID, manager, t)
+			if err == nil {
+				return manager, email, nil
+			}
+			slog.Warn("manager without address", "manager", manager, "err", err)
+		}
+		who = "admin"
+	}
 	switch {
 	case who == "admin":
 		var name, email string

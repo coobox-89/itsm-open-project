@@ -64,6 +64,17 @@ type Assistant struct {
 	SuggestOnNew bool `json:"suggestOnNew"`
 }
 
+// Notifications switch off the messages the platform sends by itself; the
+// zero value sends them all.
+type Notifications struct {
+	// MuteRequester stops the emails to requesters (ticket received,
+	// replies, resolution).
+	MuteRequester bool `json:"muteRequester"`
+	// MuteAgents stops the emails to agents (assignments, replies of the
+	// requester, SLA breaches); in-app notifications stay.
+	MuteAgents bool `json:"muteAgents"`
+}
+
 // Settings is the whole tenant configuration.
 type Settings struct {
 	Organization string     `json:"organization"`
@@ -73,8 +84,10 @@ type Settings struct {
 	Assistant    Assistant  `json:"assistant"`
 	// Workflow is the model incidents and service requests follow: "itil"
 	// (first and second level) or "swarming" (a swarm led by an owner).
-	Workflow  string     `json:"workflow"`
-	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	Workflow string `json:"workflow"`
+	// Notifications control the messages the platform sends by itself.
+	Notifications Notifications `json:"notifications"`
+	UpdatedAt     *time.Time    `json:"updatedAt,omitempty"`
 }
 
 // Defaults are the starter settings of a new tenant.

@@ -77,6 +77,60 @@ paths:
         "200": { $ref: "#/components/responses/AuthSession" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /auth/password/forgot:
+    post:
+      summary: Chiede un link per una nuova password (risposta identica se l'indirizzo non esiste)
+      operationId: forgotPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        "202":
+          description: Richiesta presa in carico
+          content: { application/json: { schema: { type: object, properties: { status: { type: string } } } } }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/password/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Verifica un link di invito o di nuova password
+      operationId: passwordLink
+      security: []
+      responses:
+        "200":
+          description: Il link è valido
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email: { type: string }
+                  name: { type: string }
+                  purpose: { type: string, enum: [invite, reset] }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Sceglie la password con il link e accede
+      operationId: setPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 10 }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "422": { $ref: "#/components/responses/Error" }
   /auth/demo:
     post:
       summary: Accesso a un account demo (solo con ITSM_DEV_AUTH=true)
@@ -173,6 +227,31 @@ paths:
                   mode: { $ref: "#/components/schemas/WorkflowMode" }
                   items: { type: array, items: { $ref: "#/components/schemas/Workflow" } }
 
+  /stats:
+    get:
+      summary: Panoramica del service desk calcolata su tutti i ticket visibili
+      description: Il richiedente vede solo i propri ticket.
+      operationId: stats
+      responses:
+        "200":
+          description: Panoramica
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  open: { type: integer }
+                  done: { type: integer }
+                  ok: { type: integer }
+                  atRisk: { type: integer }
+                  breached: { type: integer }
+                  paused: { type: integer }
+                  compliance: { type: number, nullable: true, description: Quota dei ticket risolti negli ultimi 90 giorni entro lo SLA }
+                  xla: { type: number, nullable: true }
+                  byCategory: { type: array, items: { $ref: "#/components/schemas/CountBy" } }
+                  byAssignee: { type: array, items: { $ref: "#/components/schemas/CountBy" } }
+                  byType: { type: object, additionalProperties: { type: integer } }
+                  urgent: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
   /tickets:
     get:
       summary: Una pagina della lista ticket, con il conteggio di ogni vista
@@ -401,6 +480,25 @@ paths:
       requestBody: { $ref: "#/components/requestBodies/Person" }
       responses:
         "200": { $ref: "#/components/responses/Person" }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/invite:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Invia alla persona il link per scegliere la password ed entrare (admin)
+      operationId: invitePerson
+      responses:
+        "200":
+          description: Invito creato; il link vale 7 giorni
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  link: { type: string }
+                  email: { type: string }
+                  delivery: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /admin/audit:
     get:
@@ -774,7 +872,7 @@ components:
   schemas:
     AutomationGraph:
       type: object
-      description: Il disegno dell'editor. Tipi di nodo trigger, condition, approval, email, notify, set_stage, set_field, assign, note; le uscite di condition sono yes e no, quelle di approval approved e rejected.
+      description: Il disegno dell'editor. Il trigger parte da created, stage_changed, assigned, commented (filtro from requester o agent), sla_at_risk o sla_breached. Tipi di nodo trigger, condition, approval, email, notify, set_stage, set_field, assign, note; le uscite di condition sono yes e no, quelle di approval approved e rejected.
       properties:
         nodes:
           type: array
@@ -1148,8 +1246,16 @@ components:
         role: { $ref: "#/components/schemas/Role" }
         team: { type: string }
         skills: { type: array, items: { type: string } }
-        active: { type: boolean }
+        active: { type: boolean, description: Una persona attiva entra nello spazio di lavoro con il suo ruolo }
+        manager: { type: string, description: Nome del responsabile che approva le sue richieste }
         open: { type: integer, readOnly: true, description: Ticket aperti assegnati }
+        access: { type: string, enum: [active, invited, none], readOnly: true, description: Solo per gli amministratori }
+        lastLoginAt: { type: string, format: date-time, readOnly: true }
+    CountBy:
+      type: object
+      properties:
+        name: { type: string }
+        count: { type: integer }
     Settings:
       type: object
       properties:
@@ -1183,6 +1289,12 @@ components:
             humanReview: { type: boolean }
             suggestOnNew: { type: boolean }
         workflow: { $ref: "#/components/schemas/WorkflowMode" }
+        notifications:
+          type: object
+          description: Comunicazioni automatiche; i valori a false le lasciano attive
+          properties:
+            muteRequester: { type: boolean }
+            muteAgents: { type: boolean }
         updatedAt: { type: string, format: date-time, readOnly: true }
     AuditEvent:
       type: object

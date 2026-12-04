@@ -10,6 +10,8 @@ Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: t
 
 - **Ticket con workflow ITIL**: incident (INC), service request (REQ), problem (PRB) e change (CHG), ciascuno con le sue fasi e i passaggi consentiti, verificati dal server. Per incident e service request si sceglie il modello: **ITIL base** (primo e secondo livello) o **Swarming** (uno sciame di esperti guidato da un owner, senza livelli).
 - **Workflow personalizzati, senza codice**: in Configurazione → Workflow un editor visuale a nodi collega un avvio (ticket aperto o cambio di fase, per tipo e categoria), condizioni sì/no e azioni reali: approvazione con email e notifica (il flusso prosegue sul ramo Approvata o Respinta), email, notifica in app, cambio di fase, priorità o categoria, assegnazione, nota interna. Chi approva risponde dal link dell'email, senza accedere, o dalla pagina Approvazioni. Pronto il modello "Richiesta asset aziendale"; ogni esecuzione è registrata passo per passo sul workflow e sul ticket.
+- **Comunicazioni automatiche**: senza disegnare nulla il richiedente riceve la conferma di apertura, ogni risposta pubblica e la risoluzione con il questionario; l'assegnatario riceve i ticket assegnati, le risposte del richiedente e gli SLA a rischio o scaduti (campanella ed email, disattivabili per richiedenti e agenti dalla console). I workflow possono partire anche da assegnazione, risposta, SLA a rischio e SLA scaduto.
+- **Approvazione del responsabile**: ogni persona in rubrica può avere un responsabile, che approva le sue richieste nei processi; senza responsabile decide il primo amministratore. Se un workflow chiede un'approvazione che il processo ha già chiesto, segue quella risposta invece di mandare una seconda richiesta.
 - **Lista per grandi volumi**: paginazione e ricerca sul server, senza accenti, filtri per vista e per tipo, ordinamenti e viste salvate per persona.
 - **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
 - **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
@@ -27,6 +29,8 @@ Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, 
 ## Accesso e ruoli
 
 Ci si registra con email e password (Argon2id) oppure con Google, Microsoft o GitHub. Chi si registra crea il proprio spazio di lavoro e ne diventa amministratore; una persona può appartenere a più spazi di lavoro. Le sessioni sono token firmati di 8 ore, revocati subito all'uscita o quando si toglie una persona dallo spazio di lavoro.
+
+L'accesso segue la rubrica (Console admin → Persone e ruoli): ogni persona attiva entra nello spazio di lavoro con il suo ruolo, un cambio di ruolo vale dalla richiesta successiva e disattivare una persona le toglie subito l'accesso. L'amministratore invia l'invito con un clic: la persona riceve un link (valido 7 giorni) per scegliere la password, oppure entra con Google, Microsoft o GitHub usando lo stesso indirizzo. Dalla pagina di accesso "Password dimenticata?" manda un link valido un'ora (serve un server SMTP). Lo spazio di lavoro tiene sempre almeno un amministratore attivo.
 
 | Ruolo | Cosa può fare |
 |-------|---------------|

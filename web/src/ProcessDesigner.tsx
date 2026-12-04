@@ -160,7 +160,7 @@ function presets(t: TicketType, mode: WorkflowMode): { title: string; items: Pre
   conds.push(auto("Priorità critica o alta?", "priority", "lte", "2", "Automatica: P1 o P2"), ask("Domanda all'agente", "Sì o No, risponde chi lavora il ticket"));
   const convertTo = t === "request" ? "incident" : "request";
   const actions: Preset[] = [
-    { label: "Approvazione del manager", type: "approval", hint: "Email con link e notifica; il ticket aspetta la risposta", data: { label: "Approvazione del responsabile", approver: "admin", message: "{{ticket.requester}} chiede: {{ticket.title}}. Approvi?" } },
+    { label: "Approvazione del manager", type: "approval", hint: "Email con link e notifica; il ticket aspetta la risposta", data: { label: "Approvazione del responsabile", approver: "manager", message: "{{ticket.requester}} chiede: {{ticket.title}}. Approvi?" } },
     { label: "Email", type: "email", hint: "Al richiedente, all'assegnatario o a un indirizzo", data: { label: "Email al richiedente", to: "requester", subject: "Aggiornamento su {{ticket.key}}", body: "{{ticket.title}}\n\n{{ticket.link}}" } },
     { label: "Notifica", type: "notify", hint: "Nella campanella di Alveo", data: { label: "Notifica", to: "assignee", message: "{{ticket.key}} richiede attenzione" } },
     { label: "Assegna", type: "assign", hint: "A un agente o a un gruppo", data: { label: "Assegna", assignee: "", group: "" } },
@@ -206,7 +206,7 @@ const opNames: [string, string][] = [
 
 const list = (s?: string) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 const who = (v: string) =>
-  v === "requester" ? "il richiedente" : v === "assignee" ? "l'assegnatario" : v === "admin" ? "il responsabile (amministratore)" : v === "agents" ? "tutti gli agenti" : v?.startsWith("field:") ? `la persona del campo ${v.slice(6)}` : v || "?";
+  v === "requester" ? "il richiedente" : v === "assignee" ? "l'assegnatario" : v === "admin" ? "il primo amministratore" : v === "manager" ? "il responsabile del richiedente" : v === "agents" ? "tutti gli agenti" : v?.startsWith("field:") ? `la persona del campo ${v.slice(6)}` : v || "?";
 
 function summary(type: PNodeType, d: Data, fields: FieldDef[]): string {
   const fl = (k: string) => fields.find((f) => f.key === k)?.label ?? coreFields.find(([c]) => c === k)?.[1] ?? k;
@@ -623,7 +623,7 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
 
 function Person({ value, onChange, label, extra = [] }: { value: string; onChange: (v: string) => void; label: string; extra?: [string, string][] }) {
   const { people } = useStore();
-  const fixed: [string, string][] = [["requester", "Richiedente del ticket"], ["assignee", "Assegnatario del ticket"], ["admin", "Responsabile (primo amministratore)"], ...extra];
+  const fixed: [string, string][] = [["requester", "Richiedente del ticket"], ["assignee", "Assegnatario del ticket"], ["manager", "Responsabile del richiedente (dalla rubrica)"], ["admin", "Primo amministratore"], ...extra];
   const known = fixed.some(([v]) => v === value);
   const kind = known ? value : "address";
   return (

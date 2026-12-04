@@ -22,7 +22,7 @@ type View =
 
 function viewFromHash(): View {
   const h = window.location.hash.replace(/^#\/?/, "");
-  if (h === "nuovo") return { name: "new" };
+  if (h === "nuovo" || h.startsWith("nuovo?")) return { name: "new" };
   if (h.startsWith("ticket/")) return { name: "ticket", id: h.slice(7) };
   if (h === "ticket" || h.startsWith("ticket?")) return { name: "tickets", filter: h.split("?f=")[1] };
   if (h.startsWith("admin")) return { name: "admin", tab: h.split("/")[1], sub: h.split("/").slice(2).join("/") };
@@ -237,9 +237,11 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
           </button>
           <div className="ml-auto flex items-center gap-2">
             <NotificationBell />
-            <span className="hidden items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-volt-600 ring-1 ring-line md:inline-flex">
-              <Sparkles size={14} /> Assistente {session?.assistantEnabled === false ? "spento" : "attivo"}
-            </span>
+            {session?.user.role !== "requester" && (
+              <span className="hidden items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-volt-600 ring-1 ring-line md:inline-flex">
+                <Sparkles size={14} /> Assistente {session?.assistantEnabled === false ? "spento" : "attivo"}
+              </span>
+            )}
             <Button onClick={() => go("/nuovo")}>
               <Plus size={16} /> Nuovo ticket
             </Button>

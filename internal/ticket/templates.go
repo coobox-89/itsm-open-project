@@ -109,7 +109,7 @@ func requestProcess(mode string) ProcessGraph {
 		"hint", "Richiesta dal catalogo: prosegue da sola appena è scelto l'elemento del catalogo",
 		"show", "channel,catalogItem,beneficiary,neededBy,quantity,justification,costCenter,location", "require", "catalogItem"))
 	b.node("d_appr", PDecision, 0, 2*row, m("label", "Richiede approvazione?", "mode", "auto", "field", "approvalRequired", "op", "eq", "value", "yes"))
-	b.node("approval", PApproval, col, 3*row, m("label", "Approvazione del responsabile", "approver", "admin",
+	b.node("approval", PApproval, col, 3*row, m("label", "Approvazione del responsabile", "approver", "manager",
 		"message", "{{ticket.requester}} chiede: {{ticket.title}}. Approvi la richiesta?"))
 	b.node("mail_ok", PEmail, col, 4*row, m("label", "Conferma al richiedente", "to", "requester", "subject", "{{ticket.key}} approvata",
 		"body", "La tua richiesta \"{{ticket.title}}\" è stata approvata da {{approval.by}}. Il service desk la sta preparando.\n\n{{ticket.link}}"))
