@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Building2, Clock, Combine, Crown, Hexagon, Lock, Paperclip, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
 import { api, type Approval, type Attachment, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
+import { TimeCard } from "./ops";
 import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useIsStaff, useResponses } from "./desk";
 import { RunList } from "./flow";
 import { ItilCard, ProcessPanel } from "./ProcessPanel";
@@ -250,6 +251,7 @@ export function TicketDetail({ id }: { id: string }) {
             </div>
           </Card>}
           {staff && <LinksCard ticket={t} onChange={run} />}
+          {staff && <TimeCard ticketId={t.id} />}
 
           <Card className="p-5">
             <div className="flex items-center justify-between">

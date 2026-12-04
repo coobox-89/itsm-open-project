@@ -16,6 +16,11 @@ Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: t
 - **Help desk per MSP**: aziende clienti con i loro domini email (il ticket prende l'azienda dal richiedente o dal dominio), tag liberi con rinomina e unione, file allegati a ticket e messaggi (anteprima immagini, 15 MB per file), collegamenti tra ticket (collegato, padre, figlio) e unione dei duplicati, che sposta messaggi, file e collegamenti e chiude il doppione. I gruppi restano i team della rubrica.
 - **Risposte pronte, macro e firme**: testi con segnaposto inseriti con un clic o scrivendo `::parola`; macro che con un clic cambiano fase, priorità, categoria, assegnatario e tag e possono rispondere o lasciare una nota; firme generali o per team aggiunte alle risposte.
 - **Email in arrivo**: caselle IMAP (TLS o STARTTLS) e Microsoft 365 (Graph, credenziali dell'app) lette ogni due minuti. Un messaggio nuovo apre un ticket con mittente, testo ripulito dall'HTML e allegati; una risposta con il codice del ticket nell'oggetto si aggiunge alla conversazione senza la parte citata. Filtri per ignorare o classificare, mittenti nuovi aggiunti in rubrica come richiedenti, risposte automatiche e messaggi già letti scartati, registro di ogni email letta. Le password si salvano cifrate con `ITSM_ENCRYPTION_KEY`.
+- **Tempo lavorato**: sul ticket si registra il tempo (per esempio `1h30`), fatturabile o no, con giorno e nota; il report "Tempo lavorato" lo somma per ticket, azienda e persona nel periodo scelto e si scarica in CSV per la fatturazione.
+- **Workflow su ticket fermi**: un workflow può partire quando un ticket aperto resta senza modifiche per un certo numero di ore (filtri per tipo, categoria e fase), per sollecitare, riassegnare o chiudere.
+- **Integrazioni**: webhook firmati con HMAC-SHA256 (intestazioni `X-Alveo-Event`, `X-Alveo-Timestamp`, `X-Alveo-Signature`) su apertura, cambio di fase, assegnazione, messaggi e SLA, con prova, registro delle consegne e rinnovo del segreto; gli indirizzi di rete privata sono rifiutati. Token API (`alv_…`) con ruolo di agente o amministratore e scadenza, per monitoraggio, RMM e script.
+- **Verifica in due passaggi**: codice di un'app di autenticazione (TOTP) dopo password, Google, Microsoft o GitHub, con 8 codici di recupero; l'amministratore la azzera a chi ha perso il telefono. Serve `ITSM_ENCRYPTION_KEY`.
+- **Privacy (GDPR)**: per ogni persona si scaricano in JSON i dati conservati (accesso e portabilità) e si applica il diritto all'oblio: nome ed email diventano un'etichetta anonima in ticket, messaggi, tempo, approvazioni ed email, i ticket restano per le statistiche. La conservazione elimina da sola, ogni ora, i ticket chiusi e il registro delle email più vecchi del periodo scelto.
 - **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
 - **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
 - **Assistente**: sintesi, categoria, priorità e bozza di risposta. Funziona con OpenAI, Anthropic, Mistral, Ollama o qualsiasi endpoint compatibile OpenAI, oppure senza alcun modello (regole locali). Verso i provider esterni i dati personali (email, IBAN, codice fiscale, partita IVA, telefono, IP) vengono mascherati. Ogni suggerimento e la decisione dell'operatore (accettato, modificato, scartato) sono registrati.
@@ -53,6 +58,7 @@ L'accesso segue la rubrica (Console admin → Persone e ruoli): ogni persona att
 | `ITSM_OAUTH_MICROSOFT_CLIENT_ID`, `ITSM_OAUTH_MICROSOFT_CLIENT_SECRET` | app registrata in Microsoft Entra (account aziendali e personali) |
 | `ITSM_OAUTH_GITHUB_CLIENT_ID`, `ITSM_OAUTH_GITHUB_CLIENT_SECRET` | OAuth App di GitHub |
 | `ITSM_DEV_AUTH` | `true` per gli account demo senza password: solo demo e sviluppo |
+| `ITSM_WEBHOOK_ALLOW_PRIVATE` | `true` per permettere webhook verso indirizzi di rete privata (solo installazioni interne) |
 | `ITSM_AUTH_RATE_LIMIT` | tentativi di accesso al minuto per indirizzo (default 20); si alza solo per i test |
 | `ITSM_SMTP_HOST`, `ITSM_SMTP_PORT` | server SMTP per le email dei workflow (porta default 587, STARTTLS se offerto); senza host le email restano leggibili in Console admin → Posta in uscita |
 | `ITSM_SMTP_USER`, `ITSM_SMTP_PASSWORD`, `ITSM_SMTP_FROM` | credenziali e mittente (default l'utente) |
@@ -119,9 +125,11 @@ internal/ai       gateway multi-provider, mascheramento dati, regole locali
 internal/ticket   dominio ticket
 internal/automation workflow personalizzati: grafo, esecuzione, approvazioni, notifiche
 internal/mail     invio email via SMTP o API HTTPS (Brevo, Resend)
+internal/webhook  webhook firmati verso altri sistemi
+internal/admin    configurazione, rubrica, privacy e conservazione dei dati
 internal/db       connessione, migrazioni, RLS, audit
 internal/httpapi  API REST /api/v1
-internal/worker   job in background (scadenze SLA)
+internal/worker   job in background (scadenze SLA, ticket fermi, conservazione)
 web               frontend React + TypeScript
 api/openapi.yaml  contratto delle API
 docs/adr          decisioni architetturali

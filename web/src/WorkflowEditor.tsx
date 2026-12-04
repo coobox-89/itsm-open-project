@@ -61,7 +61,9 @@ function summary(type: NodeType, d: Data, stages: Record<string, string>): strin
                 ? `Lo SLA di un ${what} è a rischio`
                 : d.event === "sla_breached"
                   ? `Lo SLA di un ${what} scade`
-                  : `Si apre un ${what}`;
+                  : d.event === "idle"
+                    ? `Un ${what} aperto resta fermo ${d.hours || "?"} ore${d.stage ? ` in «${stages[d.stage] ?? d.stage}»` : ""}`
+                    : `Si apre un ${what}`;
       return base + (d.category ? ` · ${d.category}` : "");
     }
     case "condition": {
@@ -515,7 +517,10 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
             ["commented", "Arriva una risposta sul ticket"],
             ["sla_at_risk", "Lo SLA diventa a rischio"],
             ["sla_breached", "Lo SLA scade"],
+            ["idle", "Un ticket resta fermo per un tempo"],
           ])}
+          {d.event === "idle" &&
+            text("hours", "Dopo quante ore senza attività", "48", "Ore di calendario. Riparte a ogni nuova modifica del ticket: utile per solleciti al richiedente, escalation, chiusura automatica.")}
           {d.event === "commented" &&
             select("from", "Da chi", [
               ["", "Da chiunque"],
@@ -525,6 +530,7 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
           {select("ticketType", "Tipo di ticket", [["", "Qualsiasi tipo"], ...types])}
           {select("category", "Categoria", [["", "Qualsiasi categoria"], ...cats])}
           {d.event === "stage_changed" && select("stage", "Nuova fase", [["", "Qualsiasi fase"], ...stageOptions])}
+          {d.event === "idle" && select("stage", "Solo nella fase", [["", "Qualsiasi fase aperta"], ...stageOptions])}
         </>
       );
       break;

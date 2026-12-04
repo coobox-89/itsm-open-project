@@ -11,7 +11,7 @@ import { Button, inputClass, stagger, timeAgo } from "./ui";
 
 const csv = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
-function Field({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
+export function Field({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
   return (
     <label className={`block text-sm font-semibold ${wide ? "sm:col-span-2" : ""}`}>
       {label}
@@ -21,7 +21,7 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
   );
 }
 
-function EditBox({ children, onCancel, onSave, busy }: { children: ReactNode; onCancel: () => void; onSave: () => void; busy?: boolean }) {
+export function EditBox({ children, onCancel, onSave, busy }: { children: ReactNode; onCancel: () => void; onSave: () => void; busy?: boolean }) {
   return (
     <div className="mb-5 grid animate-rise gap-3 rounded-2xl bg-canvas p-4 ring-1 ring-line sm:grid-cols-2">
       {children}
@@ -37,7 +37,7 @@ function EditBox({ children, onCancel, onSave, busy }: { children: ReactNode; on
   );
 }
 
-function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+export function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
   return (
     <div className="flex shrink-0 gap-1">
       <button className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900" aria-label="Modifica" onClick={onEdit}>
@@ -51,7 +51,7 @@ function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => 
 }
 
 /** Loads a list and gives a way to reload it after a change. */
-function useList<T>(load: () => Promise<T[]>) {
+export function useList<T>(load: () => Promise<T[]>) {
   const [list, setList] = useState<T[] | null>(null);
   const reload = () => load().then(setList).catch(() => setList([]));
   useEffect(() => {
@@ -61,7 +61,7 @@ function useList<T>(load: () => Promise<T[]>) {
   return [list, reload] as const;
 }
 
-function useAction() {
+export function useAction() {
   const { toast } = useStore();
   const [busy, setBusy] = useState(false);
   const run = async (p: () => Promise<unknown>, ok: string) => {

@@ -87,6 +87,7 @@ export interface Ticket {
   mergedInto?: string;
   links?: TicketLink[];
   attachments?: Attachment[];
+  timeSpent?: number;
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -282,6 +283,7 @@ export interface Person {
   /** Administrators only: whether the person can sign in. */
   access?: "active" | "invited" | "none";
   lastLoginAt?: string;
+  twoFactor?: boolean;
 }
 
 export interface Settings {
@@ -292,6 +294,7 @@ export interface Settings {
   assistant: { enabled: boolean; redaction: boolean; humanReview: boolean; suggestOnNew: boolean };
   workflow: WorkflowMode;
   notifications?: { muteRequester: boolean; muteAgents: boolean };
+  retention?: { closedTickets: number; mailLog: number };
   updatedAt?: string;
 }
 
@@ -385,12 +388,16 @@ export interface Me {
   organization: string;
   workspaces: Workspace[];
   demo: boolean;
+  twoFactor?: boolean;
 }
 
 export interface AuthSession {
   access_token: string;
   expires_in: number;
   user: Me;
+  /** The password was right: the code of the authenticator app is needed. */
+  mfa_required?: boolean;
+  mfa_token?: string;
 }
 
 export interface AuthOptions {
@@ -622,6 +629,32 @@ export async function fileURL(id: string): Promise<string> {
   return URL.createObjectURL(await res.blob());
 }
 
+/** Downloads a file of the API (a report, an export) with the session token. */
+export async function download(path: string): Promise<void> {
+  const token = loadToken() || memToken;
+  const res = await fetch(`/api/v1${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error ?? `Errore ${res.status}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "alveo";
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Minutes as "1 h 30 min". */
+export function formatWork(m: number) {
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`;
+}
+
 export function formatSize(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
@@ -639,7 +672,63 @@ export const auth = {
   forgot: (email: string) => call<{ status: string }>("POST", "/auth/password/forgot", { email }),
   passwordLink: (token: string) => call<{ email: string; name: string; purpose: "invite" | "reset" }>("GET", `/auth/password/${encodeURIComponent(token)}`),
   setPassword: (token: string, password: string) => call<AuthSession>("POST", `/auth/password/${encodeURIComponent(token)}`, { password }),
+  loginCode: (token: string, code: string) => call<AuthSession>("POST", "/auth/login/mfa", { token, code }),
+  twoFactor: () => call<{ enabled: boolean; recoveryCodesLeft: number; available: boolean }>("GET", "/auth/2fa"),
+  twoFactorSetup: () => call<{ secret: string; uri: string; qr: string }>("POST", "/auth/2fa/setup"),
+  twoFactorEnable: (code: string) => call<{ recoveryCodes: string[] }>("POST", "/auth/2fa/enable", { code }),
+  twoFactorDisable: (code: string) => call<void>("POST", "/auth/2fa/disable", { code }),
 };
+
+export interface TimeEntry {
+  id: string;
+  ticketId: string;
+  person: string;
+  minutes: number;
+  billable: boolean;
+  workDate: string;
+  note: string;
+  createdAt: string;
+}
+export interface TimeRow {
+  ticketId: string;
+  ticketKey: string;
+  title: string;
+  organization: string;
+  person: string;
+  minutes: number;
+  billable: number;
+}
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  active: boolean;
+  lastStatus: number;
+  lastError: string;
+  lastAt?: string;
+  secret?: string;
+}
+export interface WebhookDelivery {
+  id: string;
+  event: string;
+  ticketKey: string;
+  status: number;
+  error: string;
+  durationMs: number;
+  createdAt: string;
+}
+export interface APIToken {
+  id: string;
+  name: string;
+  prefix: string;
+  role: "agent" | "admin";
+  createdBy: string;
+  createdAt: string;
+  expiresAt?: string;
+  lastUsedAt?: string;
+  token?: string;
+}
 
 export interface CountBy {
   name: string;
@@ -743,6 +832,25 @@ export const api = {
   saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
   deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
   inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
+  timeEntries: (id: string) => call<{ items: TimeEntry[]; total: number }>("GET", `/tickets/${id}/time`),
+  addTime: (id: string, t: { minutes: number; billable?: boolean; workDate?: string; note?: string }) => call<TimeEntry>("POST", `/tickets/${id}/time`, t),
+  deleteTime: (id: string) => call<void>("DELETE", `/time/${id}`),
+  timeReport: (q: { from?: string; to?: string; org?: string; person?: string }) =>
+    call<{ items: TimeRow[]; from: string; to: string; total: number; billable: number }>("GET", `/reports/time?${qs(q as ListQuery)}`),
+  timeReportCSV: (q: { from?: string; to?: string; org?: string; person?: string }) => download(`/reports/time?${qs({ ...q, format: "csv" } as ListQuery)}`),
+  webhooks: () => call<{ items: Webhook[]; events: string[]; encryption: boolean }>("GET", "/admin/webhooks"),
+  saveWebhook: (h: Pick<Webhook, "name" | "url" | "events" | "active">, id?: string) =>
+    id ? call<Webhook>("PUT", `/admin/webhooks/${id}`, h) : call<Webhook>("POST", "/admin/webhooks", h),
+  deleteWebhook: (id: string) => call<void>("DELETE", `/admin/webhooks/${id}`),
+  testWebhook: (id: string) => call<WebhookDelivery>("POST", `/admin/webhooks/${id}/test`),
+  rotateWebhook: (id: string) => call<Webhook>("POST", `/admin/webhooks/${id}/secret`),
+  webhookDeliveries: (id: string) => call<Items<WebhookDelivery>>("GET", `/admin/webhooks/${id}/deliveries`).then((r) => r.items),
+  apiTokens: () => call<Items<APIToken>>("GET", "/admin/api-tokens").then((r) => r.items),
+  createAPIToken: (t: { name: string; role: "agent" | "admin"; days: number }) => call<APIToken>("POST", "/admin/api-tokens", t),
+  revokeAPIToken: (id: string) => call<void>("DELETE", `/admin/api-tokens/${id}`),
+  exportPerson: (id: string) => download(`/admin/people/${id}/export`),
+  forgetPerson: (id: string) => call<{ label: string; tickets: number; messages: number; emails: number }>("POST", `/admin/people/${id}/forget`),
+  resetTwoFactor: (id: string) => call<{ wasEnabled: boolean }>("DELETE", `/admin/people/${id}/2fa`),
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) => call<Ticket>("POST", `/tickets/${id}/survey`, s),
 
   categories: () => call<Items<Category>>("GET", "/categories").then((r) => r.items),

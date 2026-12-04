@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Boxes, CheckCircle2, HardDrive, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
+import { BookOpen, Boxes, CheckCircle2, Clock, HardDrive, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
 import { Assets } from "./Assets";
 import { Cmdb } from "./Cmdb";
@@ -9,6 +9,7 @@ import { auth, signOut, type AuthSession, type Role, type Workspace } from "./ap
 import { Dashboard } from "./Dashboard";
 import { go } from "./nav";
 import { NewTicket } from "./NewTicket";
+import { Account, TimeReport } from "./ops";
 import { SearchPalette } from "./Search";
 import { TicketDetail } from "./TicketDetail";
 import { TicketList } from "./TicketList";
@@ -24,7 +25,9 @@ type View =
   | { name: "approvals" }
   | { name: "cmdb"; sub: string }
   | { name: "assets"; sub: string }
-  | { name: "kb"; sub: string };
+  | { name: "kb"; sub: string }
+  | { name: "time" }
+  | { name: "account" };
 
 function viewFromHash(): View {
   const h = window.location.hash.replace(/^#\/?/, "");
@@ -36,6 +39,8 @@ function viewFromHash(): View {
   if (h === "cmdb" || h.startsWith("cmdb/") || h.startsWith("cmdb?")) return { name: "cmdb", sub: h.replace(/^cmdb\/?/, "") };
   if (h === "asset" || h.startsWith("asset/") || h.startsWith("asset?")) return { name: "assets", sub: h.replace(/^asset\/?/, "") };
   if (h === "kb" || h.startsWith("kb/") || h.startsWith("kb?")) return { name: "kb", sub: h.replace(/^kb\/?/, "") };
+  if (h === "tempo") return { name: "time" };
+  if (h === "account") return { name: "account" };
   return { name: "dashboard" };
 }
 
@@ -70,6 +75,7 @@ const manage: { label: string; icon: LucideIcon; hash: string; match: View["name
   { label: "Knowledge base", icon: BookOpen, hash: "/kb", match: "kb", staff: false },
   { label: "CMDB", icon: Boxes, hash: "/cmdb", match: "cmdb", staff: true },
   { label: "Asset", icon: HardDrive, hash: "/asset", match: "assets", staff: true },
+  { label: "Tempo lavorato", icon: Clock, hash: "/tempo", match: "time", staff: true },
 ];
 
 const roleLabel: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
@@ -221,11 +227,13 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
         </nav>
         <div className="relative m-3 rounded-2xl bg-white/5 p-3">
           <div className="flex items-center gap-3">
-            <Avatar name={session?.user.name ?? "?"} size={34} />
-            <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-semibold text-white">{session?.user.name}</p>
-              <p className="text-[11px] text-ink-400">{roleLabel[session?.user.role ?? "agent"]}</p>
-            </div>
+            <a href="#/account" className="flex min-w-0 items-center gap-3 rounded-lg hover:opacity-90" title="Il tuo account e la sicurezza dell'accesso">
+              <Avatar name={session?.user.name ?? "?"} size={34} />
+              <div className="min-w-0 leading-tight">
+                <p className="truncate text-sm font-semibold text-white">{session?.user.name}</p>
+                <p className="text-[11px] text-ink-400">{roleLabel[session?.user.role ?? "agent"]}</p>
+              </div>
+            </a>
             <button
               onClick={() => void signOut()}
               className="ml-auto rounded-lg p-1.5 text-ink-400 transition hover:bg-white/10 hover:text-white"
@@ -292,6 +300,8 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
           {view.name === "ticket" && <TicketDetail id={view.id} />}
           {view.name === "approvals" && <MyApprovals toast={toast} />}
           {view.name === "kb" && <Knowledge sub={view.sub} />}
+          {view.name === "time" && (session?.user.role === "requester" ? <StaffOnly /> : <TimeReport />)}
+          {view.name === "account" && <Account />}
           {view.name === "cmdb" && (session?.user.role === "requester" ? <StaffOnly /> : <Cmdb sub={view.sub} />)}
           {view.name === "assets" && (session?.user.role === "requester" ? <StaffOnly /> : <Assets sub={view.sub} />)}
           {view.name === "admin" && (isAdmin ? <Admin tab={view.tab} sub={view.sub} /> : <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">La console di amministrazione è riservata agli amministratori.</p>)}
