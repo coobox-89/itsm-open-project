@@ -208,6 +208,28 @@ func TestCMDBAssetsKnowledge(t *testing.T) {
 		t.Fatalf("impact after delete: %v", imp)
 	}
 	must(200, "DELETE", "/tickets/"+tid+"/cmdb/ci/"+dbCI["id"].(string), agent, nil)
+
+	// Row-Level Security: another workspace sees none of these records.
+	other := "00000000-0000-4000-8000-0000000000e4"
+	if err := db.CreateTenant(ctx, pool, other, "Other"); err != nil {
+		t.Fatal(err)
+	}
+	cm, k := &cmdb.Service{Pool: pool}, &kb.Service{Pool: pool}
+	if _, err := cm.GetCI(ctx, other, dbCI["id"].(string)); err != cmdb.ErrNotFound {
+		t.Fatalf("CI visible to another workspace: %v", err)
+	}
+	if _, err := cm.GetAsset(ctx, other, mine["id"].(string)); err != cmdb.ErrNotFound {
+		t.Fatalf("asset visible to another workspace: %v", err)
+	}
+	if _, err := k.Get(ctx, other, pub["id"].(string), "x", false); err != kb.ErrNotFound {
+		t.Fatalf("article visible to another workspace: %v", err)
+	}
+	if p, err := k.List(ctx, other, kb.Query{}); err != nil || p.Total != 0 {
+		t.Fatalf("articles listed in another workspace: %v %v", p.Total, err)
+	}
+	if err := cm.Link(ctx, other, "x", tid, cmdb.LinkCI, dbCI["id"].(string)); err != cmdb.ErrNotFound {
+		t.Fatalf("link across workspaces: %v", err)
+	}
 }
 
 func mustID(t *testing.T, page map[string]any) string {
