@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Bot, Building2, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowRight, Bot, Building, Building2, MailOpen, MessageSquareText, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
 import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type TicketType, type WorkflowMode, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
 import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger, timeAgo } from "./ui";
 import { nodeMeta } from "./flow";
+import { OrganizationSelect } from "./desk";
+import { Companies, DeskTools, MailIn } from "./AdminDesk";
 
 // The canvas library is loaded only when the editor opens.
 const WorkflowEditor = lazy(() => import("./WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
@@ -15,6 +17,9 @@ const tabs = [
   { id: "sla", label: "Orari e SLA", icon: Clock },
   { id: "xla", label: "Esperienza (XLA)", icon: HeartHandshake },
   { id: "workflow", label: "Workflow", icon: WorkflowIcon },
+  { id: "aziende", label: "Aziende clienti", icon: Building },
+  { id: "risposte", label: "Risposte e macro", icon: MessageSquareText },
+  { id: "arrivo", label: "Posta in arrivo", icon: MailOpen },
   { id: "posta", label: "Posta in uscita", icon: Inbox },
   { id: "categorie", label: "Categorie", icon: Tags },
   { id: "persone", label: "Persone e ruoli", icon: Users },
@@ -113,6 +118,9 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
           {current.id === "persone" && <People />}
           {current.id === "audit" && <Audit />}
           {current.id === "posta" && <Outbox />}
+          {current.id === "aziende" && <Companies />}
+          {current.id === "risposte" && <DeskTools />}
+          {current.id === "arrivo" && <MailIn />}
 
           {usesSettings && settings && (
             <div
@@ -141,7 +149,7 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
 
 type Edit = { s: Settings; set: (s: Settings) => void };
 
-function Section({ title, hint, children, i = 0 }: { title: string; hint?: string; children: ReactNode; i?: number }) {
+export function Section({ title, hint, children, i = 0 }: { title: string; hint?: string; children: ReactNode; i?: number }) {
   return (
     <Card className="animate-rise p-6" style={stagger(i, 70)}>
       <h2 className="text-base font-bold">{title}</h2>
@@ -151,7 +159,7 @@ function Section({ title, hint, children, i = 0 }: { title: string; hint?: strin
   );
 }
 
-function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
     <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl p-3 transition hover:bg-canvas">
       <span>
@@ -760,6 +768,7 @@ function People() {
           skills: (edit.skillsText ?? edit.skills?.join(", ") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
           active: edit.active ?? true,
           manager: edit.manager ?? "",
+          organization: edit.role === "requester" ? edit.organization ?? "" : "",
         },
         edit.id,
       );
@@ -826,6 +835,11 @@ function People() {
             </select>
             <span className="mt-1 block text-xs font-normal text-slate-400">Approva le richieste di questa persona nei processi.</span>
           </label>
+          {edit.role === "requester" && (
+            <div className="sm:col-span-2">
+              <OrganizationSelect value={edit.organization ?? ""} onChange={(v) => setEdit({ ...edit, organization: v })} />
+            </div>
+          )}
           <div className="sm:col-span-2">
             <Toggle on={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Account attivo" hint="Una persona attiva entra in Alveo con il suo ruolo; disattivarla le toglie l'accesso e la toglie dagli assegnatari." />
           </div>
@@ -873,7 +887,7 @@ function People() {
                   <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${roleTone[p.role]}`}>{roleLabel[p.role]}</span>
                 </td>
                 <td className="py-3">
-                  <p className="font-medium">{p.team || "–"}</p>
+                  <p className="font-medium">{p.role === "requester" ? p.organization || "–" : p.team || "–"}</p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {p.skills.map((s) => (
                       <span key={s} className="rounded-md bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">

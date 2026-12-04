@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { AlertTriangle, ArrowRight, GitPullRequestArrow, PackagePlus, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, ArrowRight, FileText, GitPullRequestArrow, PackagePlus, Paperclip, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { formatSize } from "./api";
+import { OrganizationSelect, TagEditor } from "./desk";
 import { api } from "./api";
 import { FieldInput, matrix } from "./itil";
 import { go } from "./nav";
@@ -14,6 +16,10 @@ export function NewTicket() {
   const staff = session?.user.role !== "requester";
   const [form, setForm] = useState({ type: new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("type") === "request" ? "request" : "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
   const [fields, setFields] = useState<Record<string, string>>({});
+  const [organization, setOrganization] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const wf = workflowOf(workflows, form.type);
   const first = wf?.stages[0];
@@ -30,7 +36,12 @@ export function NewTicket() {
     try {
       const own = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v && shown.includes(k)));
       if (!staff && wf?.fields.some((f) => f.key === "channel")) own.channel = "portal";
-      const t = await api.create({ ...form, category: form.category || undefined, fields: own });
+      let t = await api.create({ ...form, category: form.category || undefined, fields: own, ...(staff ? { organization, tags } : {}) });
+      // The files go up once the ticket exists; one that fails does not stop the others.
+      let failed = 0;
+      for (const f of files) await api.upload(t.id, f).catch(() => failed++);
+      if (files.length) t = await api.get(t.id);
+      if (failed) toast(`${failed} file non caricati`, "error");
       setTicket(t);
       void refreshMeta();
       toast(`${t.key} creato`);
@@ -98,6 +109,41 @@ export function NewTicket() {
           Descrizione
           <textarea rows={5} placeholder="Cosa succede, da quando, chi è coinvolto…" className={`${inputClass} mt-1.5`} value={form.description} onChange={set("description")} />
         </label>
+        <div>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            aria-label="Scegli file da allegare"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              const big = picked.filter((f) => f.size > 15 * 1024 * 1024);
+              if (big.length) toast(`${big.map((f) => f.name).join(", ")}: oltre 15 MB`, "error");
+              setFiles((fs) => [...fs, ...picked.filter((f) => f.size <= 15 * 1024 * 1024)]);
+              e.target.value = "";
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {files.map((f, i) => (
+              <span key={i} className="inline-flex items-center gap-1.5 rounded-xl bg-canvas py-1 pl-2 pr-1 text-xs">
+                <FileText size={14} className="text-volt-500" />
+                <span className="max-w-48 truncate font-semibold">{f.name}</span>
+                <span className="text-slate-400">{formatSize(f.size)}</span>
+                <button type="button" className="rounded-md p-0.5 text-slate-400 hover:text-breach" aria-label={`Togli ${f.name}`} onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => picker.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 ring-1 ring-line transition hover:bg-canvas hover:text-ink-900"
+            >
+              <Paperclip size={14} /> Allega file, screenshot o log
+            </button>
+          </div>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {staff && <label className="block text-sm font-semibold">
             Richiedente
@@ -150,6 +196,17 @@ export function NewTicket() {
                 ))}
             </select>
           </label>}
+          {staff && (
+            <div className="text-sm">
+              <OrganizationSelect value={organization} onChange={setOrganization} label="Azienda (vuoto: dal richiedente)" />
+            </div>
+          )}
+          {staff && (
+            <div className="text-sm">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Tag</p>
+              <TagEditor tags={tags} onChange={setTags} />
+            </div>
+          )}
         </div>
       </Card>
       {wf && first && defs.length > 0 && (

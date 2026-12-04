@@ -390,7 +390,12 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) 
 	var t Ticket
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
-		t, err = getTx(ctx, tx, id)
+		// A ticket opens by its id or by its code, such as INC-12.
+		if !looksLikeUUID(id) && keyRe.MatchString(id) {
+			t, err = byKey(ctx, tx, id)
+		} else {
+			t, err = getTx(ctx, tx, id)
+		}
 		if err != nil {
 			return err
 		}

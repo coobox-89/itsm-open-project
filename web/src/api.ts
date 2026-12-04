@@ -81,6 +81,12 @@ export interface Ticket {
   resolvedAt?: string;
   history: { status: Status; stage?: string; label?: string; at: string }[];
   comments?: Comment[];
+  organization: string;
+  tags: string[];
+  channel: "web" | "email";
+  mergedInto?: string;
+  links?: TicketLink[];
+  attachments?: Attachment[];
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -99,6 +105,126 @@ export interface Comment {
   kind: "reply" | "note";
   body: string;
   createdAt: string;
+  channel?: "web" | "email";
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  inline?: boolean;
+  pending?: boolean;
+  uploadedBy: string;
+  commentId?: string;
+  createdAt: string;
+}
+
+export interface TicketLink {
+  id: string;
+  key: string;
+  title: string;
+  status: Status;
+  kind: "related" | "parent" | "child";
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  domains: string[];
+  vat: string;
+  phone: string;
+  notes: string;
+  active: boolean;
+  people: number;
+  open: number;
+}
+
+export interface CannedResponse {
+  id: string;
+  name: string;
+  keyword: string;
+  body: string;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface MacroActions {
+  stage?: string;
+  priority?: number;
+  category?: string;
+  assignee?: string;
+  addTags?: string[];
+  removeTags?: string[];
+  reply?: string;
+  note?: string;
+}
+
+export interface Macro {
+  id: string;
+  name: string;
+  actions: MacroActions;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface Signature {
+  id: string;
+  team: string;
+  body: string;
+  updatedAt?: string;
+}
+
+export interface Mailbox {
+  id: string;
+  name: string;
+  kind: "imap" | "microsoft";
+  host: string;
+  port: number;
+  tls: boolean;
+  username: string;
+  folder: string;
+  msTenant: string;
+  msClientId: string;
+  ticketType: "incident" | "request";
+  category: string;
+  addSenders: boolean;
+  active: boolean;
+  secret?: string;
+  hasSecret: boolean;
+  lastCheckAt?: string;
+  lastError: string;
+  imported: number;
+}
+
+export interface MailFilter {
+  id: string;
+  name: string;
+  position: number;
+  field: "from" | "to" | "subject" | "body";
+  op: "contains" | "not_contains" | "equals" | "ends_with";
+  value: string;
+  ignore: boolean;
+  setType: "" | "incident" | "request";
+  setCategory: string;
+  setPriority: number;
+  setAssignee: string;
+  setOrganization: string;
+  addTags: string[];
+  active: boolean;
+}
+
+export interface InboundEntry {
+  id: string;
+  mailbox: string;
+  sender: string;
+  subject: string;
+  ticketId?: string;
+  ticketKey?: string;
+  outcome: "created" | "appended" | "ignored" | "failed";
+  note: string;
+  receivedAt: string;
 }
 
 export interface Suggestion {
@@ -151,6 +277,7 @@ export interface Person {
   skills: string[];
   active: boolean;
   manager: string;
+  organization: string;
   open: number;
   /** Administrators only: whether the person can sign in. */
   access?: "active" | "invited" | "none";
@@ -421,13 +548,14 @@ export async function signOut() {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = body === undefined ? {} : { "Content-Type": "application/json" };
+  const form = body instanceof FormData;
+  const headers: Record<string, string> = body === undefined || form ? {} : { "Content-Type": "application/json" };
   const token = loadToken() || memToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : form ? (body as FormData) : JSON.stringify(body),
   });
   if (res.status === 401 && token && !path.startsWith("/auth/login")) {
     clearToken();
@@ -456,6 +584,8 @@ export interface ListQuery {
   sort?: ListSort;
   offset?: number;
   limit?: number;
+  org?: string;
+  tag?: string;
 }
 export interface TicketPage {
   items: Ticket[];
@@ -481,7 +611,22 @@ function qs(q: ListQuery) {
   return p.toString();
 }
 type CategoryInput = Pick<Category, "name" | "description" | "color" | "active">;
-type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active" | "manager">;
+type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active" | "manager" | "organization">;
+type Without<T> = Omit<T, "id" | "updatedAt">;
+
+/** Downloads a file of a ticket with the session token and returns a local URL for it. */
+export async function fileURL(id: string): Promise<string> {
+  const token = loadToken() || memToken;
+  const res = await fetch(`/api/v1/attachments/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(res.status === 404 ? "File non trovato" : `Errore ${res.status}`);
+  return URL.createObjectURL(await res.blob());
+}
+
+export function formatSize(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
 
 export const auth = {
   options: () => call<AuthOptions>("GET", "/auth/providers"),
@@ -534,6 +679,8 @@ export const api = {
     priority?: number;
     assignee?: string;
     fields?: Record<string, string>;
+    organization?: string;
+    tags?: string[];
   }) => call<Ticket>("POST", "/tickets", t),
   update: (
     id: string,
@@ -546,6 +693,9 @@ export const api = {
       fields?: Record<string, string>;
       take?: boolean;
       answers?: Record<string, string>;
+      organization?: string;
+      tags?: string[];
+      addTags?: string[];
     },
   ) => call<Ticket>("PATCH", `/tickets/${id}`, u),
   workflows: (preview?: WorkflowMode) => call<Workflows>("GET", `/workflows${preview ? `?preview=${preview}` : ""}`),
@@ -554,7 +704,45 @@ export const api = {
   suggest: (id: string) => call<Suggestion>("POST", `/tickets/${id}/suggestions`),
   decide: (interactionId: string, decision: "accepted" | "edited" | "discarded") =>
     call<void>("POST", `/ai-interactions/${interactionId}/decision`, { decision }),
-  comment: (id: string, c: { kind: "reply" | "note"; body: string }) => call<Ticket>("POST", `/tickets/${id}/comments`, c),
+  comment: (id: string, c: { kind: "reply" | "note"; body: string; attachments?: string[] }) => call<Ticket>("POST", `/tickets/${id}/comments`, c),
+  upload: (ticketId: string, file: File, pending = false) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<Attachment>("POST", `/tickets/${ticketId}/attachments${pending ? "?pending=true" : ""}`, f);
+  },
+  deleteFile: (id: string) => call<void>("DELETE", `/attachments/${id}`),
+  organizations: () => call<Items<Organization>>("GET", "/organizations").then((r) => r.items),
+  tags: () => call<Items<{ name: string; count: number }>>("GET", "/tags").then((r) => r.items),
+  link: (id: string, key: string, kind: TicketLink["kind"]) => call<Ticket>("POST", `/tickets/${id}/links`, { key, kind }),
+  unlink: (id: string, other: string) => call<Ticket>("DELETE", `/tickets/${id}/links/${other}`),
+  merge: (id: string, into: string) => call<Ticket>("POST", `/tickets/${id}/merge`, { into }),
+  responses: () => call<Items<CannedResponse>>("GET", "/responses").then((r) => r.items),
+  macros: () => call<Items<Macro>>("GET", "/macros").then((r) => r.items),
+  applyMacro: (id: string, macro: string) => call<Ticket>("POST", `/tickets/${id}/macros/${macro}`),
+  signature: () => call<{ body: string }>("GET", "/signature").then((r) => r.body),
+  adminOrganizations: () => call<Items<Organization>>("GET", "/admin/organizations").then((r) => r.items),
+  saveOrganization: (o: Omit<Organization, "id" | "people" | "open">, id?: string) =>
+    id ? call<Organization>("PUT", `/admin/organizations/${id}`, o) : call<Organization>("POST", "/admin/organizations", o),
+  deleteOrganization: (id: string) => call<void>("DELETE", `/admin/organizations/${id}`),
+  renameTag: (from: string, to: string) => call<{ tickets: number }>("PUT", "/admin/tags", { from, to }),
+  adminResponses: () => call<Items<CannedResponse>>("GET", "/admin/responses").then((r) => r.items),
+  saveResponse: (x: Without<CannedResponse>, id?: string) => (id ? call<CannedResponse>("PUT", `/admin/responses/${id}`, x) : call<CannedResponse>("POST", "/admin/responses", x)),
+  deleteResponse: (id: string) => call<void>("DELETE", `/admin/responses/${id}`),
+  adminMacros: () => call<Items<Macro>>("GET", "/admin/macros").then((r) => r.items),
+  saveMacro: (x: Without<Macro>, id?: string) => (id ? call<Macro>("PUT", `/admin/macros/${id}`, x) : call<Macro>("POST", "/admin/macros", x)),
+  deleteMacro: (id: string) => call<void>("DELETE", `/admin/macros/${id}`),
+  signatures: () => call<Items<Signature>>("GET", "/admin/signatures").then((r) => r.items),
+  saveSignature: (x: Without<Signature>, id?: string) => (id ? call<Signature>("PUT", `/admin/signatures/${id}`, x) : call<Signature>("POST", "/admin/signatures", x)),
+  deleteSignature: (id: string) => call<void>("DELETE", `/admin/signatures/${id}`),
+  mailboxes: () => call<{ items: Mailbox[]; encryption: boolean }>("GET", "/admin/mailboxes"),
+  saveMailbox: (m: Omit<Mailbox, "id" | "hasSecret" | "lastCheckAt" | "lastError" | "imported">, id?: string) =>
+    id ? call<Mailbox>("PUT", `/admin/mailboxes/${id}`, m) : call<Mailbox>("POST", "/admin/mailboxes", m),
+  deleteMailbox: (id: string) => call<void>("DELETE", `/admin/mailboxes/${id}`),
+  checkMailbox: (id: string) => call<{ ok: boolean; imported: number; message: string }>("POST", `/admin/mailboxes/${id}/check`),
+  mailFilters: () => call<Items<MailFilter>>("GET", "/admin/mail-filters").then((r) => r.items),
+  saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
+  deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
+  inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) => call<Ticket>("POST", `/tickets/${id}/survey`, s),
 
   categories: () => call<Items<Category>>("GET", "/categories").then((r) => r.items),
