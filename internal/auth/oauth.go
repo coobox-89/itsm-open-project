@@ -173,6 +173,11 @@ func (s *Service) Callback(ctx context.Context, provider, code, state, nonce str
 	if err != nil {
 		return Session{}, err
 	}
+	if on, err := s.twoFactorOn(ctx, userID); err != nil {
+		return Session{}, err
+	} else if on {
+		return s.challenge(userID)
+	}
 	return s.issue(ctx, userID, "")
 }
 

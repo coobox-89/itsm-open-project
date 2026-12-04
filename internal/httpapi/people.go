@@ -30,7 +30,7 @@ func (h *handlers) listPeople(w http.ResponseWriter, r *http.Request) {
 			case !ps[i].Active:
 				ps[i].Access = "none"
 			case ok:
-				ps[i].Access, ps[i].LastLoginAt = m.Access, m.LastLoginAt
+				ps[i].Access, ps[i].LastLoginAt, ps[i].TwoFactor = m.Access, m.LastLoginAt, m.TwoFactor
 			default:
 				// In the directory but never invited: the invite creates the access.
 				ps[i].Access = "invited"

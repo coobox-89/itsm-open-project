@@ -35,6 +35,7 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
+	"github.com/coobox-89/itsm-open-project/internal/webhook"
 	"github.com/coobox-89/itsm-open-project/internal/worker"
 	"github.com/coobox-89/itsm-open-project/web"
 )
@@ -77,6 +78,7 @@ configurazione (variabili d'ambiente):
   ITSM_AI_API_KEY     chiave API del provider
   ITSM_AI_MODEL       nome del modello
   ITSM_MAIL_ALLOW_PRIVATE "true" per leggere caselle di posta su indirizzi privati (on-prem)
+  ITSM_WEBHOOK_ALLOW_PRIVATE "true" per inviare webhook a indirizzi privati (sistemi on-prem)
 `
 
 func main() {
@@ -145,10 +147,13 @@ func run(cmd string) error {
 		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow}, nil
 	}
 	auto := newAutomations(pool, svc)
+	hooks := &webhook.Service{Pool: pool, Secrets: adm.Secrets, Async: func(f func()) { go f() },
+		AllowPrivate: strings.EqualFold(os.Getenv("ITSM_WEBHOOK_ALLOW_PRIVATE"), "true")}
 	svc.Events = func(ctx context.Context, tenantID string, ev ticket.Event) {
 		// The workflow finishes even if the person who changed the ticket
 		// closes the page meanwhile.
 		auto.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
+		hooks.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
 	}
 	svc.Notify = auto.SystemNotify
 	auto.Mutes = func(ctx context.Context, tenantID string) automation.Mutes {
@@ -178,11 +183,15 @@ func run(cmd string) error {
 
 	errc := make(chan error, 2)
 	if cmd == "all" || cmd == "worker" {
-		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails, ReadMail: mailIn.Poll}
+		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails, ReadMail: mailIn.Poll, RunIdle: auto.RunIdle,
+			Retain: func(ctx context.Context, tenantID string) (int64, error) {
+				p, err := adm.ApplyRetention(ctx, tenantID, time.Now())
+				return p.Tickets + p.Emails, err
+			}}
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {
-		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo, cm, kbs, tools, mailIn) }()
+		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo, cm, kbs, tools, mailIn, hooks) }()
 	}
 	select {
 	case <-ctx.Done():
@@ -322,7 +331,7 @@ func ownAddresses() []string {
 	return out
 }
 
-func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo, cm *cmdb.Service, kbs *kb.Service, tools *desk.Service, mailIn *inbound.Service) error {
+func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo, cm *cmdb.Service, kbs *kb.Service, tools *desk.Service, mailIn *inbound.Service, hooks *webhook.Service) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -336,7 +345,7 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *a
 	}
 	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model,
 		Automations: auto, SMTPConfigured: auto.Mailer != nil,
-		CMDB: cm, KB: kbs, Desk: tools, Inbound: mailIn}
+		CMDB: cm, KB: kbs, Desk: tools, Inbound: mailIn, Webhooks: hooks}
 	// Raised only by test runs that sign in many times from one address.
 	if n, err := strconv.Atoi(os.Getenv("ITSM_AUTH_RATE_LIMIT")); err == nil && n > 0 {
 		opts.AuthRateLimit = n

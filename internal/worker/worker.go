@@ -26,7 +26,13 @@ type Worker struct {
 	// every MailEvery ticks (default 4: two minutes).
 	ReadMail  func(ctx context.Context, tenantID string) (int, error)
 	MailEvery int
-	ticks     int
+	// RunIdle, when set, starts the workflows that wait for a ticket to
+	// stay untouched (every other tick).
+	RunIdle func(ctx context.Context, tenantID string) (int, error)
+	// Retain, when set, deletes the records past the tenant's retention
+	// (every 120 ticks: about an hour).
+	Retain func(ctx context.Context, tenantID string) (int64, error)
+	ticks  int
 }
 
 // Run blocks until ctx is cancelled.
@@ -59,15 +65,14 @@ func (w *Worker) Tick(ctx context.Context) {
 		slog.Error("worker: tenants", "err", err)
 		return
 	}
-	readMail := false
-	if w.ReadMail != nil {
-		every := w.MailEvery
-		if every <= 0 {
-			every = 4
-		}
-		readMail = w.ticks%every == 0
-		w.ticks++
+	every := w.MailEvery
+	if every <= 0 {
+		every = 4
 	}
+	readMail := w.ReadMail != nil && w.ticks%every == 0
+	idle := w.RunIdle != nil && w.ticks%2 == 0
+	retain := w.Retain != nil && w.ticks%120 == 0
+	w.ticks++
 	for _, tenantID := range tenants {
 		if ctx.Err() != nil {
 			return
@@ -77,6 +82,20 @@ func (w *Worker) Tick(ctx context.Context) {
 				slog.Error("mailbox read failed", "tenant", tenantID, "err", err)
 			} else if n > 0 {
 				slog.Info("emails imported", "tenant", tenantID, "count", n)
+			}
+		}
+		if idle {
+			if n, err := w.RunIdle(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("idle workflows failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("idle workflows started", "tenant", tenantID, "count", n)
+			}
+		}
+		if retain {
+			if n, err := w.Retain(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("retention failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("records past retention deleted", "tenant", tenantID, "count", n)
 			}
 		}
 		if err := w.scanSLA(ctx, tenantID); err != nil && ctx.Err() == nil {

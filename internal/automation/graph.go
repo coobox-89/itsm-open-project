@@ -96,6 +96,11 @@ func (g Graph) Validate() error {
 			if !triggerEvents[d("event")] {
 				return invalid(n, "scegli l'evento che avvia il workflow")
 			}
+			if d("event") == EventIdle {
+				if h, err := strconv.Atoi(d("hours")); err != nil || h < 1 || h > 24*90 {
+					return invalid(n, "indica dopo quante ore senza attività (da 1 a 2160)")
+				}
+			}
 		case Condition:
 			if !conditionFields[d("field")] || !conditionOps[d("op")] {
 				return invalid(n, "scegli campo e confronto")
@@ -238,4 +243,10 @@ func (g Graph) next(id, handle string) []Node {
 var triggerEvents = map[string]bool{
 	ticket.EventCreated: true, ticket.EventStageChanged: true, ticket.EventAssigned: true,
 	ticket.EventCommented: true, ticket.EventSLAAtRisk: true, ticket.EventSLABreached: true,
+	EventIdle: true,
 }
+
+// EventIdle starts a workflow on an open ticket untouched for some hours
+// (the trigger's "hours"), optionally only in one stage: reminders to the
+// requester who does not answer, escalations, automatic closing.
+const EventIdle = "idle"

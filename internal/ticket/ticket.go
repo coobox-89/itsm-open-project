@@ -81,6 +81,8 @@ type Ticket struct {
 	// Attachments are the files of the ticket that belong to no message
 	// (detail only); the files of a message are on the message.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// TimeSpent is the time worked on the ticket, in minutes (detail only).
+	TimeSpent int `json:"timeSpent"`
 
 	sentiment *float64
 }

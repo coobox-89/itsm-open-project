@@ -702,3 +702,54 @@ func looksLikeUUID(s string) bool {
 	}
 	return true
 }
+
+// RunIdle starts the workflows triggered by inactivity: every open ticket
+// matching the trigger, untouched for its hours, starts the workflow once
+// for each period of silence (a new run needs a new change first).
+func (s *Service) RunIdle(ctx context.Context, tenantID string) (int, error) {
+	list, err := s.List(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	started := 0
+	for _, a := range list {
+		trig := a.Graph.trigger()
+		if !a.Enabled || trig.Data["event"] != EventIdle {
+			continue
+		}
+		hours, err := strconv.Atoi(strings.TrimSpace(trig.Data["hours"]))
+		if err != nil || hours < 1 {
+			continue
+		}
+		d := func(k string) string { return strings.TrimSpace(trig.Data[k]) }
+		var ids []string
+		err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT t.id FROM tickets t
+				WHERE t.status NOT IN ('resolved', 'closed') AND t.updated_at < $2
+				AND ($3 = '' OR t.type = $3) AND ($4 = '' OR t.category = $4) AND ($5 = '' OR t.stage = $5)
+				AND NOT EXISTS (SELECT 1 FROM automation_runs r WHERE r.automation_id = $1 AND r.ticket_id = t.id AND r.started_at >= t.updated_at)
+				ORDER BY t.updated_at LIMIT 100`,
+				a.ID, s.now().Add(-time.Duration(hours)*time.Hour), d("ticketType"), d("category"), d("stage"))
+			if err != nil {
+				return err
+			}
+			ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			return err
+		})
+		if err != nil {
+			return started, err
+		}
+		for _, id := range ids {
+			t, err := s.Tickets.Get(ctx, tenantID, id)
+			if err != nil {
+				return started, err
+			}
+			if err := s.start(ctx, tenantID, a, t); err != nil {
+				slog.Error("idle automation", "automation", a.ID, "ticket", t.Key, "err", err)
+				continue
+			}
+			started++
+		}
+	}
+	return started, nil
+}

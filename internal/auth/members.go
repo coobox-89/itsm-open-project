@@ -30,6 +30,8 @@ type Member struct {
 	Access string `json:"access"`
 	// LastLoginAt is the last sign-in, when there was one.
 	LastLoginAt *time.Time `json:"lastLoginAt,omitempty"`
+	// TwoFactor tells whether the sign-in asks for an authenticator code.
+	TwoFactor bool `json:"twoFactor"`
 }
 
 // CheckMemberChange fails when moving the person at oldEmail to email, with
@@ -103,7 +105,8 @@ func (s *Service) SyncMember(ctx context.Context, tenantID, oldEmail, email, nam
 // Members returns the access of the given addresses in the workspace.
 func (s *Service) Members(ctx context.Context, tenantID string) (map[string]Member, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT u.email, u.password_hash IS NOT NULL OR u.last_login_at IS NOT NULL
-			OR EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id), u.last_login_at
+			OR EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id), u.last_login_at,
+			u.totp_enabled_at IS NOT NULL
 		FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant_id = $1`, tenantID)
 	if err != nil {
 		return nil, err
@@ -113,7 +116,7 @@ func (s *Service) Members(ctx context.Context, tenantID string) (map[string]Memb
 	for rows.Next() {
 		var m Member
 		var active bool
-		if err := rows.Scan(&m.Email, &active, &m.LastLoginAt); err != nil {
+		if err := rows.Scan(&m.Email, &active, &m.LastLoginAt, &m.TwoFactor); err != nil {
 			return nil, err
 		}
 		m.Access = "invited"
@@ -213,6 +216,12 @@ func (s *Service) SetPassword(ctx context.Context, secret, password string) (Ses
 	})
 	if err != nil {
 		return Session{}, err
+	}
+	// A new password does not skip the second step.
+	if on, err := s.twoFactorOn(ctx, userID); err != nil {
+		return Session{}, err
+	} else if on {
+		return s.challenge(userID)
 	}
 	return s.issue(ctx, userID, "")
 }

@@ -1480,6 +1480,287 @@ paths:
                         note: { type: string }
                         receivedAt: { type: string, format: date-time }
 
+  /auth/login/mfa:
+    post:
+      summary: Completa l'accesso con il codice dell'app di autenticazione o un codice di recupero
+      operationId: loginMFA
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, code]
+              properties:
+                token: { type: string, description: mfa_token ricevuto dall'accesso }
+                code: { type: string, examples: ["123456", "abcd-efgh"] }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/2fa:
+    get:
+      summary: Stato della verifica in due passaggi della persona
+      operationId: twoFactorStatus
+      responses:
+        "200":
+          description: Stato
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  recoveryCodesLeft: { type: integer }
+                  available: { type: boolean, description: Il server può salvare il segreto (ITSM_ENCRYPTION_KEY) }
+  /auth/2fa/setup:
+    post:
+      summary: Crea il segreto da inquadrare con l'app (non ancora attivo)
+      operationId: twoFactorSetup
+      responses:
+        "200":
+          description: Segreto, URI otpauth e QR
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  uri: { type: string }
+                  qr: { type: string, description: Immagine PNG in un URL data }
+        "422": { $ref: "#/components/responses/Error" }
+  /auth/2fa/enable:
+    post:
+      summary: Attiva la verifica con il primo codice dell'app e restituisce i codici di recupero (una volta sola)
+      operationId: twoFactorEnable
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+      responses:
+        "200":
+          description: Codici di recupero
+          content: { application/json: { schema: { type: object, properties: { recoveryCodes: { type: array, items: { type: string } } } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /auth/2fa/disable:
+    post:
+      summary: Disattiva la verifica con un codice dell'app o di recupero
+      operationId: twoFactorDisable
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+      responses:
+        "204": { description: Disattivata }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/time:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Tempo lavorato sul ticket
+      operationId: listTime
+      responses:
+        "200":
+          description: Registrazioni e totale in minuti
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/TimeEntry" } }
+                  total: { type: integer }
+    post:
+      summary: Registra tempo lavorato sul ticket
+      operationId: addTime
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes]
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 1440 }
+                billable: { type: boolean, default: true }
+                workDate: { type: string, format: date }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Registrato, content: { application/json: { schema: { $ref: "#/components/schemas/TimeEntry" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /time/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Toglie una registrazione di tempo (chi l'ha fatta o un amministratore)
+      operationId: deleteTime
+      responses:
+        "204": { description: Tolta }
+        "404": { $ref: "#/components/responses/Error" }
+  /reports/time:
+    get:
+      summary: Tempo lavorato in un periodo per ticket e persona; format=csv lo scarica
+      operationId: timeReport
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Dal primo del mese se manca }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Fino a oggi se manca }
+        - { name: org, in: query, schema: { type: string } }
+        - { name: person, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: Righe del report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/TimeRow" } }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  total: { type: integer }
+                  billable: { type: integer }
+            text/csv:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/export:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Tutti i dati di una persona (accesso e portabilità GDPR, admin)
+      operationId: exportPerson
+      responses:
+        "200": { description: Dati della persona in JSON, content: { application/json: { schema: { type: object } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/forget:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Cancella una persona (diritto all'oblio, admin) sostituendo nome ed email con un'etichetta neutra
+      operationId: forgetPerson
+      responses:
+        "200":
+          description: Cosa è cambiato
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  label: { type: string }
+                  tickets: { type: integer }
+                  messages: { type: integer }
+                  emails: { type: integer }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/2fa:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Disattiva la verifica in due passaggi di una persona che ha perso il telefono (admin)
+      operationId: resetTwoFactor
+      responses:
+        "200": { description: Fatto, content: { application/json: { schema: { type: object, properties: { wasEnabled: { type: boolean } } } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/webhooks:
+    get:
+      summary: Webhook dello spazio di lavoro (admin)
+      operationId: listWebhooks
+      responses:
+        "200":
+          description: Webhook ed eventi disponibili
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Webhook" } }
+                  events: { type: array, items: { type: string } }
+                  encryption: { type: boolean }
+    post:
+      summary: Crea un webhook; il segreto di firma torna una volta sola
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/webhooks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un webhook
+      operationId: updateWebhook
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un webhook
+      operationId: deleteWebhook
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/webhooks/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Invia un evento di prova "ping"
+      operationId: testWebhook
+      responses:
+        "200": { description: Esito, content: { application/json: { schema: { $ref: "#/components/schemas/WebhookDelivery" } } } }
+  /admin/webhooks/{id}/secret:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Rigenera il segreto di firma (torna una volta sola)
+      operationId: rotateWebhook
+      responses:
+        "200": { description: Nuovo segreto, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+  /admin/webhooks/{id}/deliveries:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Ultimi invii del webhook
+      operationId: webhookDeliveries
+      responses:
+        "200":
+          description: Invii
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } } } } } }
+  /admin/api-tokens:
+    get:
+      summary: Token API in vigore (admin, solo persone)
+      operationId: listAPITokens
+      responses:
+        "200":
+          description: Token, senza il segreto
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/APIToken" } } } } } }
+    post:
+      summary: Crea un token API; il token torna una volta sola. Si usa come "Authorization Bearer alv_…"
+      operationId: createAPIToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, maxLength: 80 }
+                role: { type: string, enum: [agent, admin] }
+                days: { type: integer, minimum: 0, maximum: 730, description: 0 non scade }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/APIToken" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/api-tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Revoca un token API
+      operationId: revokeAPIToken
+      responses:
+        "204": { description: Revocato }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -1902,16 +2183,19 @@ components:
         tenantId: { type: string }
         organization: { type: string }
         demo: { type: boolean }
+        twoFactor: { type: boolean, description: L'accesso chiede il codice dell'app di autenticazione }
         workspaces:
           type: array
           items: { type: object, properties: { id: { type: string }, name: { type: string }, role: { $ref: "#/components/schemas/Role" } } }
     AuthSession:
       type: object
-      required: [access_token, expires_in, user]
+      description: Con la verifica in due passaggi attiva arrivano solo mfa_required e mfa_token, da completare su /auth/login/mfa
       properties:
         access_token: { type: string }
         expires_in: { type: integer, description: Secondi di validità }
         user: { $ref: "#/components/schemas/Me" }
+        mfa_required: { type: boolean }
+        mfa_token: { type: string, description: Vale 5 minuti }
     Session:
       type: object
       properties:
@@ -2038,6 +2322,7 @@ components:
         requester: { type: string }
         category: { type: string }
         priority: { type: integer, minimum: 1, maximum: 4 }
+        timeSpent: { type: integer, description: Minuti di lavoro registrati (solo nel dettaglio) }
         status: { $ref: "#/components/schemas/Status" }
         stage: { type: string, description: Fase del workflow nel modello attivo }
         assignee: { type: string }
@@ -2166,6 +2451,7 @@ components:
         open: { type: integer, readOnly: true, description: Ticket aperti assegnati }
         access: { type: string, enum: [active, invited, none], readOnly: true, description: Solo per gli amministratori }
         lastLoginAt: { type: string, format: date-time, readOnly: true }
+        twoFactor: { type: boolean, readOnly: true, description: Verifica in due passaggi attiva (solo per gli amministratori) }
     CountBy:
       type: object
       properties:
@@ -2210,6 +2496,12 @@ components:
           properties:
             muteRequester: { type: boolean }
             muteAgents: { type: boolean }
+        retention:
+          type: object
+          description: Dopo quanti giorni si cancellano i dati vecchi (0 li tiene per sempre, altrimenti da 30 a 3650)
+          properties:
+            closedTickets: { type: integer, description: Ticket chiusi, con messaggi, file e tempo }
+            mailLog: { type: integer, description: Email inviate e ricevute }
         updatedAt: { type: string, format: date-time, readOnly: true }
     AuditEvent:
       type: object
@@ -2361,3 +2653,60 @@ components:
         setOrganization: { type: string }
         addTags: { type: array, items: { type: string } }
         active: { type: boolean }
+    TimeEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        person: { type: string }
+        minutes: { type: integer }
+        billable: { type: boolean }
+        workDate: { type: string, format: date }
+        note: { type: string }
+        createdAt: { type: string, format: date-time }
+    TimeRow:
+      type: object
+      properties:
+        ticketId: { type: string, format: uuid }
+        ticketKey: { type: string }
+        title: { type: string }
+        organization: { type: string }
+        person: { type: string }
+        minutes: { type: integer }
+        billable: { type: integer }
+    Webhook:
+      type: object
+      required: [name, url, events]
+      description: Ogni invio è un POST JSON firmato. X-Alveo-Signature è "sha256=" + HMAC-SHA256 di "<X-Alveo-Timestamp>.<corpo>" con il segreto.
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 80 }
+        url: { type: string, format: uri }
+        events: { type: array, items: { type: string, enum: [created, stage_changed, assigned, commented, sla_at_risk, sla_breached] } }
+        active: { type: boolean }
+        lastStatus: { type: integer, readOnly: true }
+        lastError: { type: string, readOnly: true }
+        lastAt: { type: string, format: date-time, readOnly: true }
+        secret: { type: string, readOnly: true, description: Solo alla creazione o alla rigenerazione }
+    WebhookDelivery:
+      type: object
+      properties:
+        id: { type: string }
+        event: { type: string }
+        ticketKey: { type: string }
+        status: { type: integer, description: Codice HTTP della risposta, 0 se non è arrivata }
+        error: { type: string }
+        durationMs: { type: integer }
+        createdAt: { type: string, format: date-time }
+    APIToken:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string, description: Inizio del token, per riconoscerlo }
+        role: { type: string, enum: [agent, admin] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        token: { type: string, description: Solo alla creazione }
