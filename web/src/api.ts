@@ -81,6 +81,12 @@ export interface Ticket {
   resolvedAt?: string;
   history: { status: Status; stage?: string; label?: string; at: string }[];
   comments?: Comment[];
+  organization: string;
+  tags: string[];
+  channel: "web" | "email";
+  mergedInto?: string;
+  links?: TicketLink[];
+  attachments?: Attachment[];
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -99,6 +105,126 @@ export interface Comment {
   kind: "reply" | "note";
   body: string;
   createdAt: string;
+  channel?: "web" | "email";
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  inline?: boolean;
+  pending?: boolean;
+  uploadedBy: string;
+  commentId?: string;
+  createdAt: string;
+}
+
+export interface TicketLink {
+  id: string;
+  key: string;
+  title: string;
+  status: Status;
+  kind: "related" | "parent" | "child";
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  domains: string[];
+  vat: string;
+  phone: string;
+  notes: string;
+  active: boolean;
+  people: number;
+  open: number;
+}
+
+export interface CannedResponse {
+  id: string;
+  name: string;
+  keyword: string;
+  body: string;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface MacroActions {
+  stage?: string;
+  priority?: number;
+  category?: string;
+  assignee?: string;
+  addTags?: string[];
+  removeTags?: string[];
+  reply?: string;
+  note?: string;
+}
+
+export interface Macro {
+  id: string;
+  name: string;
+  actions: MacroActions;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface Signature {
+  id: string;
+  team: string;
+  body: string;
+  updatedAt?: string;
+}
+
+export interface Mailbox {
+  id: string;
+  name: string;
+  kind: "imap" | "microsoft";
+  host: string;
+  port: number;
+  tls: boolean;
+  username: string;
+  folder: string;
+  msTenant: string;
+  msClientId: string;
+  ticketType: "incident" | "request";
+  category: string;
+  addSenders: boolean;
+  active: boolean;
+  secret?: string;
+  hasSecret: boolean;
+  lastCheckAt?: string;
+  lastError: string;
+  imported: number;
+}
+
+export interface MailFilter {
+  id: string;
+  name: string;
+  position: number;
+  field: "from" | "to" | "subject" | "body";
+  op: "contains" | "not_contains" | "equals" | "ends_with";
+  value: string;
+  ignore: boolean;
+  setType: "" | "incident" | "request";
+  setCategory: string;
+  setPriority: number;
+  setAssignee: string;
+  setOrganization: string;
+  addTags: string[];
+  active: boolean;
+}
+
+export interface InboundEntry {
+  id: string;
+  mailbox: string;
+  sender: string;
+  subject: string;
+  ticketId?: string;
+  ticketKey?: string;
+  outcome: "created" | "appended" | "ignored" | "failed";
+  note: string;
+  receivedAt: string;
 }
 
 export interface Suggestion {
@@ -151,6 +277,7 @@ export interface Person {
   skills: string[];
   active: boolean;
   manager: string;
+  organization: string;
   open: number;
   /** Administrators only: whether the person can sign in. */
   access?: "active" | "invited" | "none";
@@ -421,13 +548,14 @@ export async function signOut() {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = body === undefined ? {} : { "Content-Type": "application/json" };
+  const form = body instanceof FormData;
+  const headers: Record<string, string> = body === undefined || form ? {} : { "Content-Type": "application/json" };
   const token = loadToken() || memToken;
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`/api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : form ? (body as FormData) : JSON.stringify(body),
   });
   if (res.status === 401 && token && !path.startsWith("/auth/login")) {
     clearToken();
@@ -456,6 +584,8 @@ export interface ListQuery {
   sort?: ListSort;
   offset?: number;
   limit?: number;
+  org?: string;
+  tag?: string;
 }
 export interface TicketPage {
   items: Ticket[];
@@ -481,7 +611,22 @@ function qs(q: ListQuery) {
   return p.toString();
 }
 type CategoryInput = Pick<Category, "name" | "description" | "color" | "active">;
-type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active" | "manager">;
+type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active" | "manager" | "organization">;
+type Without<T> = Omit<T, "id" | "updatedAt">;
+
+/** Downloads a file of a ticket with the session token and returns a local URL for it. */
+export async function fileURL(id: string): Promise<string> {
+  const token = loadToken() || memToken;
+  const res = await fetch(`/api/v1/attachments/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(res.status === 404 ? "File non trovato" : `Errore ${res.status}`);
+  return URL.createObjectURL(await res.blob());
+}
+
+export function formatSize(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
 
 export const auth = {
   options: () => call<AuthOptions>("GET", "/auth/providers"),
@@ -534,6 +679,8 @@ export const api = {
     priority?: number;
     assignee?: string;
     fields?: Record<string, string>;
+    organization?: string;
+    tags?: string[];
   }) => call<Ticket>("POST", "/tickets", t),
   update: (
     id: string,
@@ -546,6 +693,9 @@ export const api = {
       fields?: Record<string, string>;
       take?: boolean;
       answers?: Record<string, string>;
+      organization?: string;
+      tags?: string[];
+      addTags?: string[];
     },
   ) => call<Ticket>("PATCH", `/tickets/${id}`, u),
   workflows: (preview?: WorkflowMode) => call<Workflows>("GET", `/workflows${preview ? `?preview=${preview}` : ""}`),
@@ -554,7 +704,45 @@ export const api = {
   suggest: (id: string) => call<Suggestion>("POST", `/tickets/${id}/suggestions`),
   decide: (interactionId: string, decision: "accepted" | "edited" | "discarded") =>
     call<void>("POST", `/ai-interactions/${interactionId}/decision`, { decision }),
-  comment: (id: string, c: { kind: "reply" | "note"; body: string }) => call<Ticket>("POST", `/tickets/${id}/comments`, c),
+  comment: (id: string, c: { kind: "reply" | "note"; body: string; attachments?: string[] }) => call<Ticket>("POST", `/tickets/${id}/comments`, c),
+  upload: (ticketId: string, file: File, pending = false) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<Attachment>("POST", `/tickets/${ticketId}/attachments${pending ? "?pending=true" : ""}`, f);
+  },
+  deleteFile: (id: string) => call<void>("DELETE", `/attachments/${id}`),
+  organizations: () => call<Items<Organization>>("GET", "/organizations").then((r) => r.items),
+  tags: () => call<Items<{ name: string; count: number }>>("GET", "/tags").then((r) => r.items),
+  link: (id: string, key: string, kind: TicketLink["kind"]) => call<Ticket>("POST", `/tickets/${id}/links`, { key, kind }),
+  unlink: (id: string, other: string) => call<Ticket>("DELETE", `/tickets/${id}/links/${other}`),
+  merge: (id: string, into: string) => call<Ticket>("POST", `/tickets/${id}/merge`, { into }),
+  responses: () => call<Items<CannedResponse>>("GET", "/responses").then((r) => r.items),
+  macros: () => call<Items<Macro>>("GET", "/macros").then((r) => r.items),
+  applyMacro: (id: string, macro: string) => call<Ticket>("POST", `/tickets/${id}/macros/${macro}`),
+  signature: () => call<{ body: string }>("GET", "/signature").then((r) => r.body),
+  adminOrganizations: () => call<Items<Organization>>("GET", "/admin/organizations").then((r) => r.items),
+  saveOrganization: (o: Omit<Organization, "id" | "people" | "open">, id?: string) =>
+    id ? call<Organization>("PUT", `/admin/organizations/${id}`, o) : call<Organization>("POST", "/admin/organizations", o),
+  deleteOrganization: (id: string) => call<void>("DELETE", `/admin/organizations/${id}`),
+  renameTag: (from: string, to: string) => call<{ tickets: number }>("PUT", "/admin/tags", { from, to }),
+  adminResponses: () => call<Items<CannedResponse>>("GET", "/admin/responses").then((r) => r.items),
+  saveResponse: (x: Without<CannedResponse>, id?: string) => (id ? call<CannedResponse>("PUT", `/admin/responses/${id}`, x) : call<CannedResponse>("POST", "/admin/responses", x)),
+  deleteResponse: (id: string) => call<void>("DELETE", `/admin/responses/${id}`),
+  adminMacros: () => call<Items<Macro>>("GET", "/admin/macros").then((r) => r.items),
+  saveMacro: (x: Without<Macro>, id?: string) => (id ? call<Macro>("PUT", `/admin/macros/${id}`, x) : call<Macro>("POST", "/admin/macros", x)),
+  deleteMacro: (id: string) => call<void>("DELETE", `/admin/macros/${id}`),
+  signatures: () => call<Items<Signature>>("GET", "/admin/signatures").then((r) => r.items),
+  saveSignature: (x: Without<Signature>, id?: string) => (id ? call<Signature>("PUT", `/admin/signatures/${id}`, x) : call<Signature>("POST", "/admin/signatures", x)),
+  deleteSignature: (id: string) => call<void>("DELETE", `/admin/signatures/${id}`),
+  mailboxes: () => call<{ items: Mailbox[]; encryption: boolean }>("GET", "/admin/mailboxes"),
+  saveMailbox: (m: Omit<Mailbox, "id" | "hasSecret" | "lastCheckAt" | "lastError" | "imported">, id?: string) =>
+    id ? call<Mailbox>("PUT", `/admin/mailboxes/${id}`, m) : call<Mailbox>("POST", "/admin/mailboxes", m),
+  deleteMailbox: (id: string) => call<void>("DELETE", `/admin/mailboxes/${id}`),
+  checkMailbox: (id: string) => call<{ ok: boolean; imported: number; message: string }>("POST", `/admin/mailboxes/${id}/check`),
+  mailFilters: () => call<Items<MailFilter>>("GET", "/admin/mail-filters").then((r) => r.items),
+  saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
+  deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
+  inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) => call<Ticket>("POST", `/tickets/${id}/survey`, s),
 
   categories: () => call<Items<Category>>("GET", "/categories").then((r) => r.items),
@@ -594,4 +782,209 @@ export const api = {
     call<Approval>("POST", `/approvals/token/${encodeURIComponent(token)}/decision`, d),
   notifications: () => call<{ items: AppNotification[]; unread: number }>("GET", "/notifications"),
   readNotifications: (id = "") => call<void>("POST", "/notifications/read", { id }),
+};
+
+// ---- CMDB, asset e knowledge base ----
+
+export type CIType = "service" | "application" | "server" | "database" | "network" | "storage" | "workstation" | "printer" | "cloud" | "other";
+export type CIStatus = "planned" | "active" | "maintenance" | "retired";
+export type Environment = "production" | "staging" | "test" | "development";
+export type RelationKind = "depends_on" | "runs_on" | "hosted_on" | "uses" | "connects_to";
+export type AssetCategory = "laptop" | "desktop" | "monitor" | "phone" | "tablet" | "server" | "network" | "printer" | "peripheral" | "vehicle" | "furniture" | "other";
+export type AssetStatus = "ordered" | "in_stock" | "in_use" | "in_repair" | "retired" | "disposed";
+export type Warranty = "valid" | "expiring" | "expired" | "none";
+
+export interface CI {
+  id: string;
+  name: string;
+  type: CIType;
+  status: CIStatus;
+  environment: Environment;
+  criticality: number;
+  owner: string;
+  supportGroup: string;
+  location: string;
+  description: string;
+  attributes: Record<string, string>;
+  openTickets: number;
+  relations: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type CIInput = Pick<CI, "name" | "type" | "status" | "environment" | "criticality" | "owner" | "supportGroup" | "location" | "description" | "attributes">;
+export interface CIRef {
+  id: string;
+  name: string;
+  type: CIType;
+  status: CIStatus;
+  criticality: number;
+  depth?: number;
+}
+export interface CIRelation {
+  id: string;
+  kind: RelationKind;
+  source: CIRef;
+  target: CIRef;
+}
+export interface TicketRef {
+  id: string;
+  key: string;
+  type: TicketType;
+  title: string;
+  status: Status;
+  priority: number;
+  requester: string;
+  createdAt: string;
+  linkedBy?: string;
+}
+export interface AssetRef {
+  id: string;
+  tag: string;
+  name: string;
+  category: AssetCategory;
+  status: AssetStatus;
+  assignedTo: string;
+  warranty: Warranty;
+}
+export interface CIDetail extends Omit<CI, "relations"> {
+  relations: CIRelation[];
+  impacted: CIRef[];
+  dependsOn: CIRef[];
+  tickets: TicketRef[];
+  assets: AssetRef[];
+}
+export interface CIPage {
+  items: CI[];
+  total: number;
+  byType: Partial<Record<CIType, number>>;
+}
+export interface Asset {
+  id: string;
+  tag: string;
+  name: string;
+  category: AssetCategory;
+  status: AssetStatus;
+  manufacturer: string;
+  model: string;
+  serial: string;
+  assignedTo: string;
+  location: string;
+  supplier: string;
+  purchaseDate: string;
+  cost: number | null;
+  warrantyEnd: string;
+  ciId: string;
+  notes: string;
+  ciName: string;
+  warranty: Warranty;
+  openTickets: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type AssetInput = Omit<Asset, "id" | "ciName" | "warranty" | "openTickets" | "createdAt" | "updatedAt">;
+export interface AssetDetail extends Asset {
+  events: { actor: string; action: string; detail: string; at: string }[];
+  tickets: TicketRef[];
+}
+export interface AssetStats {
+  total: number;
+  inUse: number;
+  inStock: number;
+  inRepair: number;
+  retired: number;
+  warrantyExpiring: number;
+  warrantyExpired: number;
+  value: number;
+}
+export interface AssetPage {
+  items: Asset[];
+  total: number;
+  stats: AssetStats;
+}
+export interface TicketLinks {
+  cis: (CIRef & { environment: Environment; supportGroup: string; owner: string; linkedBy: string; otherOpen: number; impacted: number; services: string[] })[];
+  assets: (AssetRef & { linkedBy: string })[];
+  requesterAssets: AssetRef[];
+}
+export type ArticleStatus = "draft" | "published" | "archived";
+export interface Article {
+  id: string;
+  key: string;
+  title: string;
+  summary: string;
+  body: string;
+  category: string;
+  tags: string[];
+  status: ArticleStatus;
+  audience: "internal" | "public";
+  reviewAt: string;
+  author: string;
+  version: number;
+  views: number;
+  helpful: number;
+  notHelpful: number;
+  tickets: number;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+  score?: number;
+}
+export type ArticleInput = Pick<Article, "title" | "summary" | "body" | "category" | "tags" | "status" | "audience" | "reviewAt"> & { ticketId?: string };
+export interface ArticleDetail extends Article {
+  versions: { version: number; title: string; author: string; at: string }[];
+  linkedTickets: TicketRef[];
+  myVote: "" | "helpful" | "not_helpful";
+}
+export interface ArticlePage {
+  items: Article[];
+  total: number;
+  counts: { draft: number; published: number; archived: number; review: number };
+}
+export interface TicketKnowledge {
+  linked: Article[];
+  suggested: Article[];
+}
+
+function query(q: Record<string, string | number | boolean | undefined>) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export const cmdb = {
+  list: (q: { q?: string; type?: string; status?: string; limit?: number; offset?: number } = {}) => call<CIPage>("GET", `/cmdb/cis${query(q)}`),
+  get: (id: string) => call<CIDetail>("GET", `/cmdb/cis/${id}`),
+  save: (c: CIInput, id?: string) => (id ? call<CIDetail>("PUT", `/cmdb/cis/${id}`, c) : call<CIDetail>("POST", "/cmdb/cis", c)),
+  remove: (id: string) => call<void>("DELETE", `/cmdb/cis/${id}`),
+  relate: (r: { source: string; target: string; kind: RelationKind }) => call<CIRelation>("POST", "/cmdb/relations", r),
+  unrelate: (id: string) => call<void>("DELETE", `/cmdb/relations/${id}`),
+};
+
+export const assets = {
+  list: (q: { q?: string; category?: string; status?: string; assignedTo?: string; warranty?: string; limit?: number; offset?: number } = {}) =>
+    call<AssetPage>("GET", `/assets${query(q)}`),
+  get: (id: string) => call<AssetDetail>("GET", `/assets/${id}`),
+  save: (a: AssetInput, id?: string) => (id ? call<AssetDetail>("PUT", `/assets/${id}`, a) : call<AssetDetail>("POST", "/assets", a)),
+  remove: (id: string) => call<void>("DELETE", `/assets/${id}`),
+  mine: () => call<Items<AssetRef>>("GET", "/me/assets").then((r) => r.items),
+};
+
+export const links = {
+  get: (ticketId: string) => call<TicketLinks>("GET", `/tickets/${ticketId}/cmdb`),
+  add: (ticketId: string, kind: "ci" | "asset", id: string) => call<TicketLinks>("POST", `/tickets/${ticketId}/cmdb`, { kind, id }),
+  remove: (ticketId: string, kind: "ci" | "asset", id: string) => call<TicketLinks>("DELETE", `/tickets/${ticketId}/cmdb/${kind}/${id}`),
+};
+
+export const kb = {
+  list: (q: { q?: string; status?: string; category?: string; review?: boolean; limit?: number; offset?: number } = {}) =>
+    call<ArticlePage>("GET", `/kb/articles${query(q)}`),
+  get: (id: string) => call<ArticleDetail>("GET", `/kb/articles/${id}`),
+  save: (a: ArticleInput, id?: string) => (id ? call<ArticleDetail>("PUT", `/kb/articles/${id}`, a) : call<ArticleDetail>("POST", "/kb/articles", a)),
+  remove: (id: string) => call<void>("DELETE", `/kb/articles/${id}`),
+  vote: (id: string, helpful: boolean) => call<Article>("POST", `/kb/articles/${id}/vote`, { helpful }),
+  suggest: (q: string, category?: string, limit = 4) => call<Items<Article>>("GET", `/kb/suggest${query({ q, category, limit })}`).then((r) => r.items),
+  forTicket: (ticketId: string) => call<TicketKnowledge>("GET", `/tickets/${ticketId}/knowledge`),
+  link: (ticketId: string, articleId: string) => call<TicketKnowledge>("POST", `/tickets/${ticketId}/knowledge`, { articleId }),
+  unlink: (ticketId: string, articleId: string) => call<TicketKnowledge>("DELETE", `/tickets/${ticketId}/knowledge/${articleId}`),
 };

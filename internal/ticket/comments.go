@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -17,6 +18,9 @@ type Comment struct {
 	Kind      string    `json:"kind"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Channel is "web" or "email".
+	Channel     string       `json:"channel"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // CommentInput is the payload to add a comment.
@@ -26,14 +30,29 @@ type CommentInput struct {
 	// FromRequester marks a message written by the requester: it never
 	// moves the ticket along its workflow.
 	FromRequester bool `json:"-"`
+	// Attachments are files the author uploaded in the editor (pending)
+	// and sends with this message.
+	Attachments []string `json:"attachments,omitempty"`
+	// Channel and Files are set by the server for messages from email.
+	Channel string `json:"-"`
+	Files   []File `json:"-"`
 }
 
 // AddComment stores a reply or a note. The first reply of the service desk
 // takes charge of the ticket: it is the "presa in carico" of the triage.
 func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in CommentInput) (Ticket, error) {
 	in.Body = strings.TrimSpace(in.Body)
+	if in.Body == "" && (len(in.Attachments) > 0 || len(in.Files) > 0) {
+		in.Body = "(allegati)"
+	}
 	if in.Body == "" || len(in.Body) > 20000 {
 		return Ticket{}, ValidationError{"il testo è obbligatorio (massimo 20.000 caratteri)"}
+	}
+	if in.Channel == "" {
+		in.Channel = "web"
+	}
+	if len(in.Attachments) > 20 {
+		return Ticket{}, ValidationError{"al massimo 20 allegati per messaggio"}
 	}
 	if in.Kind == "" {
 		in.Kind = "reply"
@@ -49,10 +68,34 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 			return err
 		}
 		acked = cur.Fields["acknowledgedBy"] != "" || cur.Status == "resolved" || cur.Status == "closed"
-		if err := tx.QueryRow(ctx, `INSERT INTO ticket_comments (tenant_id, ticket_id, author, kind, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING id, author, kind, body, created_at`, tenantID, id, actor, in.Kind, in.Body, s.Now()).
-			Scan(&added.ID, &added.Author, &added.Kind, &added.Body, &added.CreatedAt); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO ticket_comments (tenant_id, ticket_id, author, kind, body, channel, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			RETURNING id, author, kind, body, channel, created_at`, tenantID, id, actor, in.Kind, in.Body, in.Channel, s.Now()).
+			Scan(&added.ID, &added.Author, &added.Kind, &added.Body, &added.Channel, &added.CreatedAt); err != nil {
 			return err
+		}
+		for _, aid := range in.Attachments {
+			if !looksLikeUUID(aid) {
+				return ValidationError{"allegato non valido"}
+			}
+			var a Attachment
+			err := tx.QueryRow(ctx, `UPDATE attachments SET comment_id = $3, pending = false
+				WHERE id = $1 AND ticket_id = $2 AND comment_id IS NULL AND (NOT pending OR uploaded_by = $4)
+				RETURNING `+attachmentCols, aid, id, added.ID, actor).
+				Scan(&a.ID, &a.Name, &a.ContentType, &a.Size, &a.Inline, &a.Pending, &a.UploadedBy, &a.CreatedAt, &a.CommentID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ValidationError{"un allegato non esiste più: caricalo di nuovo"}
+			}
+			if err != nil {
+				return err
+			}
+			added.Attachments = append(added.Attachments, a)
+		}
+		for _, f := range in.Files {
+			a, err := insertFile(ctx, tx, tenantID, id, &added.ID, actor, false, f)
+			if err != nil {
+				return err
+			}
+			added.Attachments = append(added.Attachments, a)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE tickets SET updated_at = $2 WHERE id = $1`, id, s.Now()); err != nil {
 			return err
@@ -76,7 +119,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 }
 
 func loadComments(ctx context.Context, tx pgx.Tx, t *Ticket) error {
-	rows, err := tx.Query(ctx, `SELECT id, author, kind, body, created_at FROM ticket_comments WHERE ticket_id = $1 ORDER BY created_at, id`, t.ID)
+	rows, err := tx.Query(ctx, `SELECT id, author, kind, body, channel, created_at FROM ticket_comments WHERE ticket_id = $1 ORDER BY created_at, id`, t.ID)
 	if err != nil {
 		return err
 	}
@@ -84,7 +127,7 @@ func loadComments(ctx context.Context, tx pgx.Tx, t *Ticket) error {
 	t.Comments = []Comment{}
 	for rows.Next() {
 		var c Comment
-		if err := rows.Scan(&c.ID, &c.Author, &c.Kind, &c.Body, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Author, &c.Kind, &c.Body, &c.Channel, &c.CreatedAt); err != nil {
 			return err
 		}
 		t.Comments = append(t.Comments, c)

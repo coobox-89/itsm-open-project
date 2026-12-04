@@ -19,6 +19,10 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/automation"
+	"github.com/coobox-89/itsm-open-project/internal/cmdb"
+	"github.com/coobox-89/itsm-open-project/internal/desk"
+	"github.com/coobox-89/itsm-open-project/internal/inbound"
+	"github.com/coobox-89/itsm-open-project/internal/kb"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
@@ -40,6 +44,13 @@ type Options struct {
 	Automations *automation.Service
 	// SMTPConfigured tells the console whether emails leave the outbox.
 	SMTPConfigured bool
+	// CMDB keeps configuration items and assets; KB the knowledge base.
+	CMDB *cmdb.Service
+	KB   *kb.Service
+	// Desk holds canned responses, macros and signatures; nil turns them off.
+	Desk *desk.Service
+	// Inbound reads the mailboxes that open tickets; nil turns them off.
+	Inbound *inbound.Service
 }
 
 // New builds the router.
@@ -54,7 +65,8 @@ func New(o Options) http.Handler {
 
 	h := &handlers{o: o}
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(middleware.AllowContentType("application/json"))
+		// JSON everywhere; files are uploaded as multipart forms.
+		r.Use(middleware.AllowContentType("application/json", "multipart/form-data"))
 		r.Get("/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 			_, _ = w.Write(api.OpenAPI)
@@ -101,6 +113,24 @@ func New(o Options) http.Handler {
 			r.Post("/approvals/{id}/decision", h.decideApproval)
 			r.Get("/notifications", h.notifications)
 			r.Post("/notifications/read", h.readNotifications)
+			// Files: requesters reach the ones of their own tickets.
+			// Companies and tags: requesters get an empty list.
+			r.Get("/organizations", h.listOrganizations)
+			r.Get("/tags", h.listTags)
+			r.Post("/tickets/{id}/attachments", h.uploadAttachment)
+			r.Get("/attachments/{id}", h.downloadAttachment)
+			r.Delete("/attachments/{id}", h.deleteAttachment)
+			// Knowledge base: requesters read the published public articles.
+			r.Group(func(r chi.Router) {
+				r.Use(h.modules)
+				r.Get("/kb/articles", h.listArticles)
+				r.Get("/kb/articles/{id}", h.getArticle)
+				r.Post("/kb/articles/{id}/vote", h.voteArticle)
+				r.Get("/kb/suggest", h.suggestArticles)
+				r.Get("/tickets/{id}/knowledge", h.ticketKnowledge)
+				r.Get("/me/assets", h.myAssets)
+				r.Post("/tickets/{id}/cmdb", h.linkTicket)
+			})
 			r.Group(func(r chi.Router) {
 				r.Use(require(auth.RoleAgent))
 				r.Patch("/tickets/{id}", h.updateTicket)
@@ -110,6 +140,36 @@ func New(o Options) http.Handler {
 				r.Post("/tickets/{id}/suggestions", h.suggest)
 				r.Post("/ai-interactions/{id}/decision", h.decide)
 				r.Get("/people", h.listPeople)
+				r.Post("/tickets/{id}/links", h.addLink)
+				r.Delete("/tickets/{id}/links/{other}", h.removeLink)
+				r.Post("/tickets/{id}/merge", h.mergeTicket)
+				r.Post("/tickets/{id}/macros/{macro}", h.applyMacro)
+				r.Get("/responses", h.listResponses)
+				r.Get("/macros", h.listMacros)
+				r.Get("/signature", h.mySignature)
+				r.Group(func(r chi.Router) {
+					r.Use(h.modules)
+					r.Get("/tickets/{id}/cmdb", h.ticketLinks)
+					r.Delete("/tickets/{id}/cmdb/{kind}/{target}", h.unlinkTicket)
+					r.Post("/tickets/{id}/knowledge", h.linkArticle)
+					r.Delete("/tickets/{id}/knowledge/{article}", h.unlinkArticle)
+					r.Get("/cmdb/cis", h.listCIs)
+					r.Post("/cmdb/cis", h.saveCI)
+					r.Get("/cmdb/cis/{id}", h.getCI)
+					r.Put("/cmdb/cis/{id}", h.saveCI)
+					r.Post("/cmdb/relations", h.addRelation)
+					r.Delete("/cmdb/relations/{id}", h.deleteRelation)
+					r.Get("/assets", h.listAssets)
+					r.Post("/assets", h.saveAsset)
+					r.Get("/assets/{id}", h.getAsset)
+					r.Put("/assets/{id}", h.saveAsset)
+					r.Post("/kb/articles", h.saveArticle)
+					r.Put("/kb/articles/{id}", h.saveArticle)
+					// Removing records is for administrators; the others retire or archive them.
+					r.With(require(auth.RoleAdmin)).Delete("/cmdb/cis/{id}", h.deleteCI)
+					r.With(require(auth.RoleAdmin)).Delete("/assets/{id}", h.deleteAsset)
+					r.With(require(auth.RoleAdmin)).Delete("/kb/articles/{id}", h.deleteArticle)
+				})
 			})
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(require(auth.RoleAdmin))
@@ -140,6 +200,33 @@ func New(o Options) http.Handler {
 				r.Get("/processes/{type}", h.getProcess)
 				r.Put("/processes/{type}", h.saveProcess)
 				r.Delete("/processes/{type}", h.resetProcess)
+				r.Get("/organizations", h.listOrganizations)
+				r.Post("/organizations", h.saveOrganization)
+				r.Put("/organizations/{id}", h.saveOrganization)
+				r.Delete("/organizations/{id}", h.deleteOrganization)
+				r.Put("/tags", h.renameTag)
+				r.Get("/responses", h.listResponses)
+				r.Post("/responses", h.saveResponse)
+				r.Put("/responses/{id}", h.saveResponse)
+				r.Delete("/responses/{id}", h.deleteResponse)
+				r.Get("/macros", h.listMacros)
+				r.Post("/macros", h.saveMacro)
+				r.Put("/macros/{id}", h.saveMacro)
+				r.Delete("/macros/{id}", h.deleteMacro)
+				r.Get("/signatures", h.listSignatures)
+				r.Post("/signatures", h.saveSignature)
+				r.Put("/signatures/{id}", h.saveSignature)
+				r.Delete("/signatures/{id}", h.deleteSignature)
+				r.Get("/mailboxes", h.listMailboxes)
+				r.Post("/mailboxes", h.saveMailbox)
+				r.Put("/mailboxes/{id}", h.saveMailbox)
+				r.Delete("/mailboxes/{id}", h.deleteMailbox)
+				r.Post("/mailboxes/{id}/check", h.checkMailbox)
+				r.Get("/mail-filters", h.listMailFilters)
+				r.Post("/mail-filters", h.saveMailFilter)
+				r.Put("/mail-filters/{id}", h.saveMailFilter)
+				r.Delete("/mail-filters/{id}", h.deleteMailFilter)
+				r.Get("/inbound", h.inboundLog)
 			})
 		})
 	})
@@ -156,7 +243,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -204,7 +291,7 @@ func (h *handlers) session(w http.ResponseWriter, r *http.Request) {
 // terms, an order and an offset. Requesters only ever see their own tickets.
 func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	q := ticket.Query{View: v.Get("view"), Type: v.Get("type"), Q: v.Get("q"), Sort: v.Get("sort")}
+	q := ticket.Query{View: v.Get("view"), Type: v.Get("type"), Q: v.Get("q"), Sort: v.Get("sort"), Organization: v.Get("org"), Tag: v.Get("tag")}
 	q.Limit, _ = strconv.Atoi(v.Get("limit"))
 	q.Offset, _ = strconv.Atoi(v.Get("offset"))
 	p := principal(r)
@@ -213,6 +300,11 @@ func (h *handlers) listTickets(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, r, err)
 		return
+	}
+	if q.Requesters != nil {
+		for i := range page.Items {
+			page.Items[i].Tags = []string{}
+		}
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -281,7 +373,7 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 	if p := principal(r); !p.Can(auth.RoleAgent) {
 		// Requesters open incidents and service requests for themselves and
 		// cannot assign them; problems and changes are opened by IT.
-		in.Requester, in.Assignee = p.Name, ""
+		in.Requester, in.Assignee, in.Organization, in.Tags = p.Name, "", "", nil
 		if in.Type != "" && in.Type != ticket.TypeIncident && in.Type != ticket.TypeRequest && in.Type != "service_request" {
 			writeError(w, http.StatusForbidden, "puoi aprire solo incident e service request")
 			return
@@ -292,6 +384,7 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	h.syncCI(r, t)
 	writeJSON(w, http.StatusCreated, t)
 }
 
@@ -320,6 +413,7 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	h.syncCI(r, t)
 	writeJSON(w, http.StatusOK, t)
 }
 
@@ -446,9 +540,14 @@ func (h *handlers) visibleTicket(w http.ResponseWriter, r *http.Request) (ticket
 	return t, true
 }
 
-// forRole hides internal notes from requesters.
+// forRole hides internal notes, tags and links to other people's tickets
+// from requesters.
 func forRole(p auth.Principal, t ticket.Ticket) ticket.Ticket {
-	if p.Can(auth.RoleAgent) || t.Comments == nil {
+	if p.Can(auth.RoleAgent) {
+		return t
+	}
+	t.Links, t.Tags = nil, []string{}
+	if t.Comments == nil {
 		return t
 	}
 	public := []ticket.Comment{}
@@ -475,14 +574,20 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ve ticket.ValidationError
 	var ae admin.ValidationError
 	var uv auth.ValidationError
+	var dv desk.ValidationError
+	var iv inbound.ValidationError
 	switch {
+	case errors.As(err, &dv):
+		writeError(w, http.StatusUnprocessableEntity, dv.Msg)
+	case errors.As(err, &iv):
+		writeError(w, http.StatusUnprocessableEntity, iv.Msg)
 	case errors.As(err, &uv):
 		writeError(w, http.StatusUnprocessableEntity, uv.Msg)
 	case errors.As(err, &ve):
 		writeError(w, http.StatusUnprocessableEntity, ve.Msg)
 	case errors.As(err, &ae):
 		writeError(w, http.StatusUnprocessableEntity, ae.Msg)
-	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound):
+	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound), errors.Is(err, desk.ErrNotFound), errors.Is(err, inbound.ErrNotFound):
 		writeError(w, http.StatusNotFound, "non trovato")
 	case r.Context().Err() != nil:
 		// The client went away (a page left before the answer): nothing to report.

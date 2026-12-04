@@ -40,6 +40,9 @@ type Query struct {
 	// Requesters, when set, limits the list to tickets opened by these
 	// people (names or addresses, matched case-insensitively).
 	Requesters []string
+	// Organization and Tag narrow the list to one company or one tag.
+	Organization string
+	Tag          string
 }
 
 // Page is one page of the list with the size of every view, so the filter
@@ -80,6 +83,7 @@ func (q *Query) Normalize() error {
 		return ValidationError{"ordinamento non valido"}
 	}
 	q.Q = strings.TrimSpace(q.Q)
+	q.Organization, q.Tag = strings.TrimSpace(q.Organization), strings.TrimSpace(q.Tag)
 	if len(q.Q) > 200 {
 		return ValidationError{"ricerca troppo lunga (massimo 200 caratteri)"}
 	}
@@ -107,6 +111,12 @@ func (q Query) where() (string, []any) {
 	}
 	if q.Type != "" {
 		conds = append(conds, "t.type = "+add(q.Type))
+	}
+	if q.Organization != "" {
+		conds = append(conds, "t.organization = "+add(q.Organization))
+	}
+	if q.Tag != "" {
+		conds = append(conds, add(q.Tag)+" = ANY(t.tags)")
 	}
 	for i, term := range strings.Fields(fold(q.Q)) {
 		if i == 8 {

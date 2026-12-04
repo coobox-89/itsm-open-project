@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Clock, Crown, Hexagon, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
-import { api, type Approval, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
+import { ArrowLeft, Bot, Building2, Clock, Combine, Crown, Hexagon, Lock, Paperclip, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
+import { api, type Approval, type Attachment, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
+import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useIsStaff, useResponses } from "./desk";
 import { RunList } from "./flow";
 import { ItilCard, ProcessPanel } from "./ProcessPanel";
+import { COMPOSE, ConfigPanel, KnowledgePanel } from "./TicketModules";
 import { go } from "./nav";
 import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
@@ -79,15 +81,32 @@ export function TicketDetail({ id }: { id: string }) {
                 {t.category}
               </span>
               <span className="font-semibold">{typeLabel[t.type]}</span>
+              <ChannelBadge channel={t.channel} />
+              {staff && <TagList tags={t.tags ?? []} />}
             </div>
             <h1 className="mt-2 text-2xl font-extrabold tracking-tight [text-wrap:balance]">{t.title}</h1>
             <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
               <Avatar name={t.requester || "?"} size={26} />
               <span className="font-semibold text-ink-900">{t.requester || "Richiedente non indicato"}</span>
+              {t.organization && (
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  · <Building2 size={13} /> {t.organization}
+                </span>
+              )}
               <span>· aperto {timeAgo(t.createdAt)}</span>
             </div>
+            {t.mergedInto && (
+              <p className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 ring-1 ring-amber-100">
+                <Combine size={14} /> Unito a{" "}
+                <a className="underline" href={`#/ticket/${t.mergedInto}`}>
+                  {t.mergedInto}
+                </a>
+                : la conversazione continua lì.
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-5">
+            {staff && !t.mergedInto && <MacroMenu ticket={t} onApply={run} />}
             <Ring value={slaPct} color={slaColor[t.sla.state]} size={96} stroke={9}>
               <div>
                 <p className="text-lg font-extrabold leading-none">{t.sla.state === "met" ? "✓" : `${Math.min(999, t.sla.percent)}%`}</p>
@@ -109,6 +128,18 @@ export function TicketDetail({ id }: { id: string }) {
           <Card className="p-6">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">Descrizione</h2>
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
+            {(t.attachments?.length ?? 0) > 0 && (
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <Paperclip size={12} /> File del ticket
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {t.attachments!.map((a) => (
+                    <FileChip key={a.id} a={a} />
+                  ))}
+                </div>
+              </div>
+            )}
           </Card>
 
           {wf && <ItilCard ticket={t} wf={wf} staff={staff} onSave={(fields) => run(api.update(t.id, { fields }), "Scheda aggiornata")} />}
@@ -122,7 +153,9 @@ export function TicketDetail({ id }: { id: string }) {
             />
           )}
 
-          <Composer ticket={t} staff={staff} onSent={(nt) => run(Promise.resolve(nt))} />
+          <KnowledgePanel ticket={t} staff={staff} />
+
+          {!t.mergedInto && <Composer ticket={t} staff={staff} me={session?.user.name ?? ""} onSent={(nt) => run(Promise.resolve(nt))} />}
           <Activity ticket={t} />
         </div>
 
@@ -145,6 +178,7 @@ export function TicketDetail({ id }: { id: string }) {
             </Card>
           )}
           {staff && wf && <ProcessPanel ticket={t} wf={wf} onUpdate={(u, msg) => run(api.update(t.id, u), msg)} />}
+          {staff && <ConfigPanel ticket={t} />}
           {staff && <AutomationPanel ticketId={t.id} version={t.updatedAt} />}
           {staff && swarming && (
             <SwarmPanel
@@ -209,7 +243,13 @@ export function TicketDetail({ id }: { id: string }) {
                 {!categories.some((c) => c.name === t.category) && <option>{t.category}</option>}
               </select>
             </label>
+            <OrganizationSelect value={t.organization ?? ""} onChange={(v) => run(api.update(t.id, { organization: v }), v ? `Azienda: ${v}` : "Azienda rimossa")} />
+            <div>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Tag</p>
+              <TagEditor tags={t.tags ?? []} onChange={(tags) => run(api.update(t.id, { tags }), "Tag aggiornati")} />
+            </div>
           </Card>}
+          {staff && <LinksCard ticket={t} onChange={run} />}
 
           <Card className="p-5">
             <div className="flex items-center justify-between">
@@ -268,17 +308,53 @@ function useTypewriter(text: string, speed = 12) {
   return out;
 }
 
-function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; onSent: (t: Ticket) => void }) {
+function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolean; me: string; onSent: (t: Ticket) => void }) {
   const { toast } = useStore();
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const responses = useResponses(staff);
+  const [signature, setSignature] = useState("");
+  const [sign, setSign] = useState(true);
+  const known = useIsStaff();
+  useEffect(() => {
+    if (staff && known) api.signature().then(setSignature).catch(() => undefined);
+  }, [staff, known]);
+  const signed = staff && kind === "reply" && sign && signature.trim() !== "";
+  const insert = (text: string) => setBody((b) => (b.trim() ? `${b.replace(/\s+$/, "")}\n\n${text}` : text));
+  // "::parola" followed by a space or a new line becomes the canned response.
+  const expand = (v: string) => {
+    const m = /(^|\s)::([a-z0-9_-]+)([ \n])$/i.exec(v);
+    const r = m && responses.find((x) => x.keyword === m[2]!.toLowerCase());
+    if (!m || !r) return setBody(v);
+    setBody(v.slice(0, v.length - m[2]!.length - 3) + fillResponse(r.body, ticket, me) + m[3]);
+  };
+  const removeFile = async (a: Attachment) => {
+    setFiles((fs) => fs.filter((x) => x.id !== a.id));
+    await api.deleteFile(a.id).catch(() => undefined);
+  };
+  const box = useRef<HTMLTextAreaElement>(null);
+  // A knowledge article chosen in the side panel lands here, ready to edit.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ text: string; kind: "reply" | "note" }>).detail;
+      if (staff) setKind(d.kind);
+      setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${d.text}` : d.text));
+      box.current?.focus();
+      box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.addEventListener(COMPOSE, on);
+    return () => window.removeEventListener(COMPOSE, on);
+  }, [staff]);
   const send = async () => {
-    if (!body.trim()) return;
+    if (!body.trim() && files.length === 0) return;
     setBusy(true);
     try {
-      onSent(await api.comment(ticket.id, { kind, body }));
+      const text = signed && body.trim() ? `${body.trim()}\n\n${signature}` : body;
+      onSent(await api.comment(ticket.id, { kind, body: text, attachments: files.map((f) => f.id) }));
       setBody("");
+      setFiles([]);
       toast(!staff ? "Messaggio inviato" : kind === "reply" ? "Risposta inviata al richiedente" : "Nota interna salvata");
     } catch (e) {
       toast((e as Error).message, "error");
@@ -305,9 +381,10 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
         ))}
       </div>}
       <textarea
+        ref={box}
         rows={3}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => (staff ? expand(e.target.value) : setBody(e.target.value))}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
         }}
@@ -315,9 +392,28 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
         className={`${inputClass} ${kind === "note" ? "bg-amber-50/60" : ""}`}
         aria-label={kind === "reply" ? "Risposta" : "Nota interna"}
       />
+      {files.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {files.map((a) => (
+            <FileChip key={a.id} a={a} onRemove={() => void removeFile(a)} />
+          ))}
+        </div>
+      )}
+      {signed && (
+        <p className="mt-2 whitespace-pre-wrap border-l-2 border-line pl-3 text-xs text-slate-400">{signature}</p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <AttachButton ticketId={ticket.id} pending onUploaded={(a) => setFiles((fs) => [...fs, a])} />
+        {staff && <ResponsePicker list={responses} onPick={(r) => insert(fillResponse(r.body, ticket, me))} />}
+        {staff && kind === "reply" && signature.trim() && (
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+            <input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} /> Firma
+          </label>
+        )}
+      </div>
       <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta prende in carico il ticket." : "Ctrl + Invio per inviare"}</p>
-        <Button onClick={send} disabled={busy || !body.trim()}>
+        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta prende in carico il ticket." : staff ? "Ctrl + Invio per inviare · ::parola inserisce una risposta pronta" : "Ctrl + Invio per inviare"}</p>
+        <Button onClick={send} disabled={busy || (!body.trim() && files.length === 0)}>
           <Send size={15} /> {!staff ? "Invia" : kind === "reply" ? "Invia risposta" : "Salva nota"}
         </Button>
       </div>
@@ -451,7 +547,7 @@ function SwarmPanel({
 
 function Activity({ ticket }: { ticket: Ticket }) {
   const stageName = (h: Ticket["history"][number]) => h.label || statusLabel[h.status];
-  type Item = { at: string; kind: "status" | "reply" | "note"; title: string; body?: string; author?: string };
+  type Item = { at: string; kind: "status" | "reply" | "note"; title: string; body?: string; author?: string; files?: Attachment[]; channel?: string };
   const items: Item[] = [
     ...ticket.history.map<Item>((h, i) => ({ at: h.at, kind: "status", title: i === 0 ? "Ticket aperto" : `Fase: ${stageName(h)}` })),
     ...(ticket.comments ?? []).map<Item>((c) => ({
@@ -460,6 +556,8 @@ function Activity({ ticket }: { ticket: Ticket }) {
       title: c.kind === "reply" ? "Risposta al richiedente" : "Nota interna",
       body: c.body,
       author: c.author,
+      files: c.attachments,
+      channel: c.channel,
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
@@ -479,11 +577,12 @@ function Activity({ ticket }: { ticket: Ticket }) {
               <p className="text-sm">
                 {it.author && <span className="font-semibold">{it.author} · </span>}
                 <span className={it.kind === "note" ? "font-semibold text-amber-700" : it.kind === "reply" ? "font-semibold text-volt-600" : "font-semibold"}>{it.title}</span>
-                <span className="text-xs text-slate-400"> · {formatDate(it.at)}</span>
+                <span className="text-xs text-slate-400"> · {formatDate(it.at)}</span> <ChannelBadge channel={it.channel} />
               </p>
               {it.body && (
                 <p className={`mt-1.5 whitespace-pre-wrap rounded-xl p-3 text-sm leading-6 ${it.kind === "note" ? "bg-amber-50 text-amber-950" : "bg-canvas"}`}>{it.body}</p>
               )}
+              <FileList files={it.files} />
             </div>
           </li>
         ))}

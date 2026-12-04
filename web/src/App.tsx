@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
+import { BookOpen, Boxes, CheckCircle2, HardDrive, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
+import { Assets } from "./Assets";
+import { Cmdb } from "./Cmdb";
+import { Knowledge } from "./Knowledge";
 import { MyApprovals, NotificationBell } from "./Approvals";
 import { auth, signOut, type AuthSession, type Role, type Workspace } from "./api";
 import { Dashboard } from "./Dashboard";
@@ -18,7 +21,10 @@ type View =
   | { name: "new" }
   | { name: "ticket"; id: string }
   | { name: "admin"; tab?: string; sub?: string }
-  | { name: "approvals" };
+  | { name: "approvals" }
+  | { name: "cmdb"; sub: string }
+  | { name: "assets"; sub: string }
+  | { name: "kb"; sub: string };
 
 function viewFromHash(): View {
   const h = window.location.hash.replace(/^#\/?/, "");
@@ -27,6 +33,9 @@ function viewFromHash(): View {
   if (h === "ticket" || h.startsWith("ticket?")) return { name: "tickets", filter: h.split("?f=")[1] };
   if (h.startsWith("admin")) return { name: "admin", tab: h.split("/")[1], sub: h.split("/").slice(2).join("/") };
   if (h === "approvazioni") return { name: "approvals" };
+  if (h === "cmdb" || h.startsWith("cmdb/") || h.startsWith("cmdb?")) return { name: "cmdb", sub: h.replace(/^cmdb\/?/, "") };
+  if (h === "asset" || h.startsWith("asset/") || h.startsWith("asset?")) return { name: "assets", sub: h.replace(/^asset\/?/, "") };
+  if (h === "kb" || h.startsWith("kb/") || h.startsWith("kb?")) return { name: "kb", sub: h.replace(/^kb\/?/, "") };
   return { name: "dashboard" };
 }
 
@@ -55,6 +64,13 @@ export function Logo({ size = 30 }: { size?: number }) {
     </svg>
   );
 }
+
+// Configuration and knowledge: the CMDB and the asset register are for the service desk.
+const manage: { label: string; icon: LucideIcon; hash: string; match: View["name"]; staff: boolean }[] = [
+  { label: "Knowledge base", icon: BookOpen, hash: "/kb", match: "kb", staff: false },
+  { label: "CMDB", icon: Boxes, hash: "/cmdb", match: "cmdb", staff: true },
+  { label: "Asset", icon: HardDrive, hash: "/asset", match: "assets", staff: true },
+];
 
 const roleLabel: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
 
@@ -173,6 +189,24 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
                   </ul>,
                 ],
           )}
+          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Gestione</p>
+          {manage
+            .filter((m) => !m.staff || session?.user.role !== "requester")
+            .map((m) => {
+              const active = view.name === m.match;
+              const Icon = m.icon;
+              return (
+                <a
+                  key={m.hash}
+                  href={`#${m.hash}`}
+                  className={`relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${active ? "bg-white/10 text-white" : "hover:bg-white/5 hover:text-white"}`}
+                >
+                  {active && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-gradient-to-b from-flare-500 to-[#ff2e7e]" />}
+                  <Icon size={18} className={active ? "text-flare-400" : ""} />
+                  {m.label}
+                </a>
+              );
+            })}
           {isAdmin && <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400/70">Configurazione</p>}
           {isAdmin && <a
             href="#/admin"
@@ -232,7 +266,7 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
             aria-label="Cerca"
           >
             <Search size={16} />
-            <span className="hidden sm:inline">Cerca ticket, persone, categorie…</span>
+            <span className="hidden sm:inline">Cerca ticket, articoli, CI, asset…</span>
             <kbd className="ml-auto hidden rounded-md border border-line bg-canvas px-1.5 text-[10px] font-semibold sm:inline">Ctrl K</kbd>
           </button>
           <div className="ml-auto flex items-center gap-2">
@@ -257,6 +291,9 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
           {view.name === "new" && <NewTicket />}
           {view.name === "ticket" && <TicketDetail id={view.id} />}
           {view.name === "approvals" && <MyApprovals toast={toast} />}
+          {view.name === "kb" && <Knowledge sub={view.sub} />}
+          {view.name === "cmdb" && (session?.user.role === "requester" ? <StaffOnly /> : <Cmdb sub={view.sub} />)}
+          {view.name === "assets" && (session?.user.role === "requester" ? <StaffOnly /> : <Assets sub={view.sub} />)}
           {view.name === "admin" && (isAdmin ? <Admin tab={view.tab} sub={view.sub} /> : <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">La console di amministrazione è riservata agli amministratori.</p>)}
         </div>
       </main>
@@ -278,4 +315,8 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
       </div>
     </div>
   );
+}
+
+function StaffOnly() {
+  return <p className="rounded-xl bg-white p-6 text-sm text-slate-600 ring-1 ring-line">Questa sezione è riservata al service desk.</p>;
 }
