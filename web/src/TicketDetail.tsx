@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Building2, Clock, Combine, Crown, Hexagon, Lock, Paperclip, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
 import { api, type Approval, type Attachment, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
 import { TimeCard } from "./ops";
+import { AssistCard, WriteTools } from "./aitools";
 import { ChecklistCard, FollowButton, MentionList, PresenceBar, usePresence } from "./collab";
 import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useIsStaff, useResponses } from "./desk";
 import { RunList } from "./flow";
@@ -257,6 +258,7 @@ export function TicketDetail({ id }: { id: string }) {
             </div>
           </Card>}
           {staff && <LinksCard ticket={t} onChange={run} />}
+          {staff && <AssistCard ticketId={t.id} version={t.updatedAt} />}
           {staff && <ChecklistCard ticketId={t.id} items={t.checklist ?? []} onChange={(checklist) => setT({ ...t, checklist })} />}
           {staff && <TimeCard ticketId={t.id} />}
 
@@ -425,6 +427,7 @@ function Composer({ ticket, staff, me, onSent, onTyping }: { ticket: Ticket; sta
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <AttachButton ticketId={ticket.id} pending onUploaded={(a) => setFiles((fs) => [...fs, a])} />
         {staff && <ResponsePicker list={responses} onPick={(r) => insert(fillResponse(r.body, ticket, me))} />}
+        {staff && <WriteTools ticketId={ticket.id} text={body} onText={setBody} />}
         {staff && kind === "reply" && signature.trim() && (
           <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
             <input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} /> Firma

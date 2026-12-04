@@ -32,7 +32,10 @@ type Worker struct {
 	// Retain, when set, deletes the records past the tenant's retention
 	// (every 120 ticks: about an hour).
 	Retain func(ctx context.Context, tenantID string) (int64, error)
-	ticks  int
+	// Embed, when set, computes the embeddings of new or changed tickets
+	// for similar-ticket search (every 4 ticks).
+	Embed func(ctx context.Context, tenantID string) (int, error)
+	ticks int
 }
 
 // Run blocks until ctx is cancelled.
@@ -72,6 +75,7 @@ func (w *Worker) Tick(ctx context.Context) {
 	readMail := w.ReadMail != nil && w.ticks%every == 0
 	idle := w.RunIdle != nil && w.ticks%2 == 0
 	retain := w.Retain != nil && w.ticks%120 == 0
+	embed := w.Embed != nil && w.ticks%4 == 1
 	w.ticks++
 	for _, tenantID := range tenants {
 		if ctx.Err() != nil {
@@ -89,6 +93,13 @@ func (w *Worker) Tick(ctx context.Context) {
 				slog.Error("idle workflows failed", "tenant", tenantID, "err", err)
 			} else if n > 0 {
 				slog.Info("idle workflows started", "tenant", tenantID, "count", n)
+			}
+		}
+		if embed {
+			if n, err := w.Embed(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Warn("ticket embeddings failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("ticket embeddings computed", "tenant", tenantID, "count", n)
 			}
 		}
 		if retain {

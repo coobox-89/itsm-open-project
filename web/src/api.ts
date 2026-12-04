@@ -410,7 +410,7 @@ export interface AuthOptions {
   demoAccounts: { Role: Role; Name: string; Email: string }[];
 }
 
-export type NodeType = "trigger" | "condition" | "approval" | "email" | "notify" | "set_stage" | "set_field" | "assign" | "note";
+export type NodeType = "trigger" | "condition" | "approval" | "email" | "notify" | "set_stage" | "set_field" | "assign" | "note" | "ai" | "ai_decision";
 export interface FlowNode {
   id: string;
   type: NodeType;
@@ -697,6 +697,15 @@ export interface ChecklistTemplate {
   auto: boolean;
   updatedAt?: string;
 }
+export interface SimilarTicket {
+  id: string;
+  key: string;
+  title: string;
+  status: Status;
+  resolution?: string;
+  resolvedAt?: string;
+  score: number;
+}
 export interface Viewer {
   person: string;
   editing: boolean;
@@ -856,6 +865,9 @@ export const api = {
   saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
   deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
   inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
+  rewrite: (id: string, action: string, text: string) => call<{ text: string }>("POST", `/tickets/${id}/ai/rewrite`, { action, text }).then((r) => r.text),
+  summarize: (id: string) => call<{ summary: string }>("POST", `/tickets/${id}/ai/summary`).then((r) => r.summary),
+  similar: (id: string) => call<{ items: SimilarTicket[]; method: "semantic" | "text" }>("GET", `/tickets/${id}/similar`),
   follow: (id: string, on: boolean) => call<{ followers: string[] }>("POST", `/tickets/${id}/follow`, { on }).then((r) => r.followers),
   presence: (id: string, editing: boolean) => call<{ viewers: Viewer[] }>("POST", `/tickets/${id}/presence`, { editing }).then((r) => r.viewers),
   leave: (id: string) => call<void>("DELETE", `/tickets/${id}/presence`),

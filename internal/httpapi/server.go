@@ -168,6 +168,11 @@ func New(o Options) http.Handler {
 				r.Patch("/checklist/{id}", h.checkItem)
 				r.Delete("/checklist/{id}", h.deleteItem)
 				r.Get("/checklist-templates", h.listChecklistTemplates)
+				r.Post("/tickets/{id}/ai/rewrite", h.rewrite)
+				r.Post("/tickets/{id}/ai/summary", h.summarize)
+				r.Get("/tickets/{id}/similar", h.similar)
+				// Assistants and agents work the desk through the Model Context Protocol.
+				r.Post("/mcp", h.mcp)
 				r.Group(func(r chi.Router) {
 					r.Use(h.modules)
 					r.Get("/tickets/{id}/cmdb", h.ticketLinks)
@@ -496,11 +501,8 @@ func (h *handlers) leaveSwarm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) suggest(w http.ResponseWriter, r *http.Request) {
-	if h.o.Admin != nil {
-		if st, err := h.o.Admin.Settings(r.Context(), tenantFrom(r)); err == nil && !st.Assistant.Enabled {
-			writeError(w, http.StatusForbidden, "l'assistente è disattivato nella console di amministrazione")
-			return
-		}
+	if h.assistantOff(w, r) {
+		return
 	}
 	res, err := h.o.Tickets.Suggest(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
 	if err != nil {

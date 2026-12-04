@@ -55,7 +55,7 @@ const (
 )
 
 // Branches of the nodes that have more than one way out.
-var branches = map[string][]string{Condition: {"yes", "no"}, ApprovalNode: {"approved", "rejected"}}
+var branches = map[string][]string{Condition: {"yes", "no"}, ApprovalNode: {"approved", "rejected"}, AIDecision: {"yes", "no"}}
 
 // ValidationError is a client error with a message safe to show.
 type ValidationError struct{ Msg string }
@@ -151,6 +151,10 @@ func (g Graph) Validate() error {
 		case Note:
 			if d("body") == "" {
 				return invalid(n, "scrivi il testo della nota")
+			}
+		case AINode, AIDecision:
+			if err := validateAI(n); err != nil {
+				return err
 			}
 		default:
 			return ValidationError{fmt.Sprintf("tipo di nodo sconosciuto: %q", n.Type)}

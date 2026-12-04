@@ -27,16 +27,7 @@ func (s *Service) Suggest(ctx context.Context, tenantID, id string) (SuggestionR
 	if err != nil {
 		return SuggestionResult{}, err
 	}
-	gw := s.AI
-	if s.Provider != nil {
-		p, err := s.Provider(ctx, tenantID)
-		switch {
-		case err != nil:
-			slog.Warn("tenant AI provider unavailable, using the installation default", "tenant", tenantID, "err", err)
-		case p != nil:
-			gw = ai.NewGateway(p)
-		}
-	}
+	gw := s.Gateway(ctx, tenantID)
 	sug, meta, aiErr := gw.Suggest(ctx, ai.TicketInput{Title: t.Title, Description: t.Description, Requester: t.Requester})
 	res := SuggestionResult{Suggestion: sug, Meta: meta}
 	if aiErr != nil {

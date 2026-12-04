@@ -183,7 +183,7 @@ func run(cmd string) error {
 
 	errc := make(chan error, 2)
 	if cmd == "all" || cmd == "worker" {
-		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails, ReadMail: mailIn.Poll, RunIdle: auto.RunIdle,
+		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails, ReadMail: mailIn.Poll, RunIdle: auto.RunIdle, Embed: svc.EmbedPending,
 			Retain: func(ctx context.Context, tenantID string) (int64, error) {
 				p, err := adm.ApplyRetention(ctx, tenantID, time.Now())
 				return p.Tickets + p.Emails, err

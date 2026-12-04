@@ -466,6 +466,9 @@ func (s *Service) exec(ctx context.Context, rs *runState, n Node) (branch string
 		}
 		rs.add(s, n, true, "nota aggiunta")
 
+	case AINode, AIDecision:
+		return s.execAI(ctx, rs, n, t)
+
 	default:
 		rs.add(s, n, false, "tipo di nodo sconosciuto")
 		return "", true

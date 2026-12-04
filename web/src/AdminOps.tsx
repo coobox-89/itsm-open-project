@@ -203,6 +203,16 @@ function Tokens() {
   return (
     <Section title="Token API" hint="Per monitoraggio, RMM e script: chiamano le API con «Authorization: Bearer alv_…», con il ruolo di agente o amministratore. Il token si vede una volta sola.">
       {shown?.token && <ShownOnce label={`Token «${shown.name}»`} value={shown.token} onClose={() => setShown(null)} />}
+      <div className="mb-4 rounded-2xl bg-volt-50 p-4 text-sm text-volt-900 ring-1 ring-volt-100">
+        <p className="font-bold">Server MCP per assistenti e agenti AI</p>
+        <p className="mt-1 text-volt-800">
+          Collega un client compatibile con il Model Context Protocol all'indirizzo qui sotto, con un token come intestazione «Authorization: Bearer». Potrà cercare e leggere ticket,
+          trovare ticket simili e articoli, aprire ticket, scrivere note e cambiare fase, con il ruolo del token.
+        </p>
+        <code className="mt-2 block break-all rounded-lg bg-white px-3 py-2 font-mono text-xs ring-1 ring-volt-100" aria-label="Indirizzo del server MCP">
+          {window.location.origin}/api/v1/mcp
+        </code>
+      </div>
       <div className="mb-4 flex justify-end">
         <Button onClick={() => setEdit({ name: "", role: "agent", days: 365 })}>
           <KeyRound size={16} /> Nuovo token
