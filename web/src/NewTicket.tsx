@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, ArrowRight, FileText, GitPullRequestArrow, PackagePlus, Paperclip, Search, ShieldCheck, Sparkles, X } from "lucide-react";
-import { formatSize } from "./api";
+import { api, formatSize, links } from "./api";
 import { OrganizationSelect, TagEditor } from "./desk";
-import { api } from "./api";
+import { Deflection, useMyAssets } from "./TicketModules";
 import { FieldInput, matrix } from "./itil";
 import { go } from "./nav";
 import { useStore, workflowOf } from "./store";
@@ -21,6 +21,9 @@ export function NewTicket() {
   const [files, setFiles] = useState<File[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  // Requesters say which of their devices is involved; agents link it from the ticket.
+  const mine = useMyAssets(!staff);
+  const [device, setDevice] = useState("");
   const wf = workflowOf(workflows, form.type);
   const first = wf?.stages[0];
   const shown = (first?.show ?? []).filter((k) => staff || !staffOnly.has(k));
@@ -37,6 +40,13 @@ export function NewTicket() {
       const own = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v && shown.includes(k)));
       if (!staff && wf?.fields.some((f) => f.key === "channel")) own.channel = "portal";
       let t = await api.create({ ...form, category: form.category || undefined, fields: own, ...(staff ? { organization, tags } : {}) });
+      if (device) {
+        try {
+          await links.add(t.id, "asset", device);
+        } catch (err) {
+          toast((err as Error).message, "error");
+        }
+      }
       // The files go up once the ticket exists; one that fails does not stop the others.
       let failed = 0;
       for (const f of files) await api.upload(t.id, f).catch(() => failed++);
@@ -183,6 +193,19 @@ export function NewTicket() {
               </select>
             </label>
           )}
+          {!staff && mine.length > 0 && (
+            <label className="block text-sm font-semibold">
+              Dispositivo interessato
+              <select className={`${inputClass} mt-1.5`} value={device} onChange={(e) => setDevice(e.target.value)}>
+                <option value="">Nessuno in particolare</option>
+                {mine.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.tag}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {staff && <label className="block text-sm font-semibold">
             Assegna a
             <select className={`${inputClass} mt-1.5`} value={form.assignee} onChange={set("assignee")}>
@@ -209,6 +232,7 @@ export function NewTicket() {
           )}
         </div>
       </Card>
+      <Deflection text={`${form.title} ${form.description}`} category={form.category} />
       {wf && first && defs.length > 0 && (
         <Card className="space-y-4 p-6" aria-label={`Scheda ${wf.label}`}>
           <div className="flex flex-wrap items-start justify-between gap-2">

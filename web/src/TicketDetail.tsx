@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Building2, Clock, Combine, Crown, Hexagon, Lock, Paperclip, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
 import { api, type Approval, type Attachment, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
-import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useResponses } from "./desk";
+import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useIsStaff, useResponses } from "./desk";
 import { RunList } from "./flow";
 import { ItilCard, ProcessPanel } from "./ProcessPanel";
+import { COMPOSE, ConfigPanel, KnowledgePanel } from "./TicketModules";
 import { go } from "./nav";
 import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
@@ -152,6 +153,8 @@ export function TicketDetail({ id }: { id: string }) {
             />
           )}
 
+          <KnowledgePanel ticket={t} staff={staff} />
+
           {!t.mergedInto && <Composer ticket={t} staff={staff} me={session?.user.name ?? ""} onSent={(nt) => run(Promise.resolve(nt))} />}
           <Activity ticket={t} />
         </div>
@@ -175,6 +178,7 @@ export function TicketDetail({ id }: { id: string }) {
             </Card>
           )}
           {staff && wf && <ProcessPanel ticket={t} wf={wf} onUpdate={(u, msg) => run(api.update(t.id, u), msg)} />}
+          {staff && <ConfigPanel ticket={t} />}
           {staff && <AutomationPanel ticketId={t.id} version={t.updatedAt} />}
           {staff && swarming && (
             <SwarmPanel
@@ -313,9 +317,10 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
   const responses = useResponses(staff);
   const [signature, setSignature] = useState("");
   const [sign, setSign] = useState(true);
+  const known = useIsStaff();
   useEffect(() => {
-    if (staff) api.signature().then(setSignature).catch(() => undefined);
-  }, [staff]);
+    if (staff && known) api.signature().then(setSignature).catch(() => undefined);
+  }, [staff, known]);
   const signed = staff && kind === "reply" && sign && signature.trim() !== "";
   const insert = (text: string) => setBody((b) => (b.trim() ? `${b.replace(/\s+$/, "")}\n\n${text}` : text));
   // "::parola" followed by a space or a new line becomes the canned response.
@@ -329,6 +334,19 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
     setFiles((fs) => fs.filter((x) => x.id !== a.id));
     await api.deleteFile(a.id).catch(() => undefined);
   };
+  const box = useRef<HTMLTextAreaElement>(null);
+  // A knowledge article chosen in the side panel lands here, ready to edit.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ text: string; kind: "reply" | "note" }>).detail;
+      if (staff) setKind(d.kind);
+      setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${d.text}` : d.text));
+      box.current?.focus();
+      box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.addEventListener(COMPOSE, on);
+    return () => window.removeEventListener(COMPOSE, on);
+  }, [staff]);
   const send = async () => {
     if (!body.trim() && files.length === 0) return;
     setBusy(true);
@@ -363,6 +381,7 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
         ))}
       </div>}
       <textarea
+        ref={box}
         rows={3}
         value={body}
         onChange={(e) => (staff ? expand(e.target.value) : setBody(e.target.value))}

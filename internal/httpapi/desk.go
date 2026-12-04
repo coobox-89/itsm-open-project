@@ -21,7 +21,13 @@ import (
 // The help desk tools: customer companies, files, tags, links, merging,
 // canned responses, macros, signatures and the mailboxes read for tickets.
 
+// listOrganizations and listTags answer requesters with an empty list: the
+// lists are for the service desk, and a portal page that asks gets nothing.
 func (h *handlers) listOrganizations(w http.ResponseWriter, r *http.Request) {
+	if !principal(r).Can(auth.RoleAgent) {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
 	list, err := h.o.Admin.Organizations(r.Context(), tenantFrom(r))
 	if err != nil {
 		fail(w, r, err)
@@ -53,6 +59,10 @@ func (h *handlers) deleteOrganization(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) listTags(w http.ResponseWriter, r *http.Request) {
+	if !principal(r).Can(auth.RoleAgent) {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
 	list, err := h.o.Tickets.Tags(r.Context(), tenantFrom(r))
 	if err != nil {
 		fail(w, r, err)

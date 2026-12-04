@@ -783,3 +783,208 @@ export const api = {
   notifications: () => call<{ items: AppNotification[]; unread: number }>("GET", "/notifications"),
   readNotifications: (id = "") => call<void>("POST", "/notifications/read", { id }),
 };
+
+// ---- CMDB, asset e knowledge base ----
+
+export type CIType = "service" | "application" | "server" | "database" | "network" | "storage" | "workstation" | "printer" | "cloud" | "other";
+export type CIStatus = "planned" | "active" | "maintenance" | "retired";
+export type Environment = "production" | "staging" | "test" | "development";
+export type RelationKind = "depends_on" | "runs_on" | "hosted_on" | "uses" | "connects_to";
+export type AssetCategory = "laptop" | "desktop" | "monitor" | "phone" | "tablet" | "server" | "network" | "printer" | "peripheral" | "vehicle" | "furniture" | "other";
+export type AssetStatus = "ordered" | "in_stock" | "in_use" | "in_repair" | "retired" | "disposed";
+export type Warranty = "valid" | "expiring" | "expired" | "none";
+
+export interface CI {
+  id: string;
+  name: string;
+  type: CIType;
+  status: CIStatus;
+  environment: Environment;
+  criticality: number;
+  owner: string;
+  supportGroup: string;
+  location: string;
+  description: string;
+  attributes: Record<string, string>;
+  openTickets: number;
+  relations: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type CIInput = Pick<CI, "name" | "type" | "status" | "environment" | "criticality" | "owner" | "supportGroup" | "location" | "description" | "attributes">;
+export interface CIRef {
+  id: string;
+  name: string;
+  type: CIType;
+  status: CIStatus;
+  criticality: number;
+  depth?: number;
+}
+export interface CIRelation {
+  id: string;
+  kind: RelationKind;
+  source: CIRef;
+  target: CIRef;
+}
+export interface TicketRef {
+  id: string;
+  key: string;
+  type: TicketType;
+  title: string;
+  status: Status;
+  priority: number;
+  requester: string;
+  createdAt: string;
+  linkedBy?: string;
+}
+export interface AssetRef {
+  id: string;
+  tag: string;
+  name: string;
+  category: AssetCategory;
+  status: AssetStatus;
+  assignedTo: string;
+  warranty: Warranty;
+}
+export interface CIDetail extends Omit<CI, "relations"> {
+  relations: CIRelation[];
+  impacted: CIRef[];
+  dependsOn: CIRef[];
+  tickets: TicketRef[];
+  assets: AssetRef[];
+}
+export interface CIPage {
+  items: CI[];
+  total: number;
+  byType: Partial<Record<CIType, number>>;
+}
+export interface Asset {
+  id: string;
+  tag: string;
+  name: string;
+  category: AssetCategory;
+  status: AssetStatus;
+  manufacturer: string;
+  model: string;
+  serial: string;
+  assignedTo: string;
+  location: string;
+  supplier: string;
+  purchaseDate: string;
+  cost: number | null;
+  warrantyEnd: string;
+  ciId: string;
+  notes: string;
+  ciName: string;
+  warranty: Warranty;
+  openTickets: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type AssetInput = Omit<Asset, "id" | "ciName" | "warranty" | "openTickets" | "createdAt" | "updatedAt">;
+export interface AssetDetail extends Asset {
+  events: { actor: string; action: string; detail: string; at: string }[];
+  tickets: TicketRef[];
+}
+export interface AssetStats {
+  total: number;
+  inUse: number;
+  inStock: number;
+  inRepair: number;
+  retired: number;
+  warrantyExpiring: number;
+  warrantyExpired: number;
+  value: number;
+}
+export interface AssetPage {
+  items: Asset[];
+  total: number;
+  stats: AssetStats;
+}
+export interface TicketLinks {
+  cis: (CIRef & { environment: Environment; supportGroup: string; owner: string; linkedBy: string; otherOpen: number; impacted: number; services: string[] })[];
+  assets: (AssetRef & { linkedBy: string })[];
+  requesterAssets: AssetRef[];
+}
+export type ArticleStatus = "draft" | "published" | "archived";
+export interface Article {
+  id: string;
+  key: string;
+  title: string;
+  summary: string;
+  body: string;
+  category: string;
+  tags: string[];
+  status: ArticleStatus;
+  audience: "internal" | "public";
+  reviewAt: string;
+  author: string;
+  version: number;
+  views: number;
+  helpful: number;
+  notHelpful: number;
+  tickets: number;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+  score?: number;
+}
+export type ArticleInput = Pick<Article, "title" | "summary" | "body" | "category" | "tags" | "status" | "audience" | "reviewAt"> & { ticketId?: string };
+export interface ArticleDetail extends Article {
+  versions: { version: number; title: string; author: string; at: string }[];
+  linkedTickets: TicketRef[];
+  myVote: "" | "helpful" | "not_helpful";
+}
+export interface ArticlePage {
+  items: Article[];
+  total: number;
+  counts: { draft: number; published: number; archived: number; review: number };
+}
+export interface TicketKnowledge {
+  linked: Article[];
+  suggested: Article[];
+}
+
+function query(q: Record<string, string | number | boolean | undefined>) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export const cmdb = {
+  list: (q: { q?: string; type?: string; status?: string; limit?: number; offset?: number } = {}) => call<CIPage>("GET", `/cmdb/cis${query(q)}`),
+  get: (id: string) => call<CIDetail>("GET", `/cmdb/cis/${id}`),
+  save: (c: CIInput, id?: string) => (id ? call<CIDetail>("PUT", `/cmdb/cis/${id}`, c) : call<CIDetail>("POST", "/cmdb/cis", c)),
+  remove: (id: string) => call<void>("DELETE", `/cmdb/cis/${id}`),
+  relate: (r: { source: string; target: string; kind: RelationKind }) => call<CIRelation>("POST", "/cmdb/relations", r),
+  unrelate: (id: string) => call<void>("DELETE", `/cmdb/relations/${id}`),
+};
+
+export const assets = {
+  list: (q: { q?: string; category?: string; status?: string; assignedTo?: string; warranty?: string; limit?: number; offset?: number } = {}) =>
+    call<AssetPage>("GET", `/assets${query(q)}`),
+  get: (id: string) => call<AssetDetail>("GET", `/assets/${id}`),
+  save: (a: AssetInput, id?: string) => (id ? call<AssetDetail>("PUT", `/assets/${id}`, a) : call<AssetDetail>("POST", "/assets", a)),
+  remove: (id: string) => call<void>("DELETE", `/assets/${id}`),
+  mine: () => call<Items<AssetRef>>("GET", "/me/assets").then((r) => r.items),
+};
+
+export const links = {
+  get: (ticketId: string) => call<TicketLinks>("GET", `/tickets/${ticketId}/cmdb`),
+  add: (ticketId: string, kind: "ci" | "asset", id: string) => call<TicketLinks>("POST", `/tickets/${ticketId}/cmdb`, { kind, id }),
+  remove: (ticketId: string, kind: "ci" | "asset", id: string) => call<TicketLinks>("DELETE", `/tickets/${ticketId}/cmdb/${kind}/${id}`),
+};
+
+export const kb = {
+  list: (q: { q?: string; status?: string; category?: string; review?: boolean; limit?: number; offset?: number } = {}) =>
+    call<ArticlePage>("GET", `/kb/articles${query(q)}`),
+  get: (id: string) => call<ArticleDetail>("GET", `/kb/articles/${id}`),
+  save: (a: ArticleInput, id?: string) => (id ? call<ArticleDetail>("PUT", `/kb/articles/${id}`, a) : call<ArticleDetail>("POST", "/kb/articles", a)),
+  remove: (id: string) => call<void>("DELETE", `/kb/articles/${id}`),
+  vote: (id: string, helpful: boolean) => call<Article>("POST", `/kb/articles/${id}/vote`, { helpful }),
+  suggest: (q: string, category?: string, limit = 4) => call<Items<Article>>("GET", `/kb/suggest${query({ q, category, limit })}`).then((r) => r.items),
+  forTicket: (ticketId: string) => call<TicketKnowledge>("GET", `/tickets/${ticketId}/knowledge`),
+  link: (ticketId: string, articleId: string) => call<TicketKnowledge>("POST", `/tickets/${ticketId}/knowledge`, { articleId }),
+  unlink: (ticketId: string, articleId: string) => call<TicketKnowledge>("DELETE", `/tickets/${ticketId}/knowledge/${articleId}`),
+};

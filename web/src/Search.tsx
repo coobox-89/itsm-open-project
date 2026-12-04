@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, CornerDownLeft, Search as SearchIcon, Tag, Ticket as TicketIcon, User } from "lucide-react";
+import { ArrowRight, BookOpen, CornerDownLeft, Search as SearchIcon, Tag, Ticket as TicketIcon, User } from "lucide-react";
 import { go } from "./nav";
-import { api, type Ticket } from "./api";
+import { api, assets, cmdb, kb, type Article, type Asset, type CI, type Ticket } from "./api";
+import { assetCategory, ciType } from "./catalog";
 import { stageOf, useStore } from "./store";
 import { Avatar, PriorityPill, StatusPill } from "./ui";
 
-type Hit = { id: string; group: "Ticket" | "Persone" | "Categorie"; hash: string; render: () => React.ReactNode };
+type Hit = { id: string; group: "Ticket" | "Articoli" | "CMDB" | "Asset" | "Persone" | "Categorie"; hash: string; render: () => React.ReactNode };
 
 /** Lowercase and strip accents so "attivita" finds "attività". */
 export const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -17,26 +18,30 @@ export function matches(needle: string, ...fields: (string | undefined)[]) {
 }
 
 export function SearchPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { people, categories, workflows } = useStore();
+  const { people, categories, workflows, session } = useStore();
+  const staff = session?.user.role !== "requester";
   const [q, setQ] = useState("");
   // Tickets are searched on the server, so every ticket is found, not only the ones loaded.
-  const [found, setFound] = useState<{ q: string; items: Ticket[] }>({ q: "", items: [] });
+  const [found, setFound] = useState<{ q: string; items: Ticket[]; articles: Article[]; cis: CI[]; assets: Asset[] }>({ q: "", items: [], articles: [], cis: [], assets: [] });
 
   useEffect(() => {
     const needle = q.trim();
     if (!needle) return;
     let live = true;
     const t = window.setTimeout(() => {
-      api
-        .page({ view: "all", q: needle, limit: 6 })
-        .then((p) => live && setFound({ q: needle, items: p.items }))
-        .catch(() => live && setFound({ q: needle, items: [] }));
+      const none = Promise.resolve({ items: [] as never[] });
+      Promise.all([
+        api.page({ view: "all", q: needle, limit: 6 }).catch(() => ({ items: [] as Ticket[] })),
+        kb.list({ q: needle, limit: 4 }).catch(() => ({ items: [] as Article[] })),
+        staff ? cmdb.list({ q: needle, limit: 4 }).catch(() => ({ items: [] as CI[] })) : none,
+        staff ? assets.list({ q: needle, limit: 4 }).catch(() => ({ items: [] as Asset[] })) : none,
+      ]).then(([t, a, c, s]) => live && setFound({ q: needle, items: t.items, articles: a.items, cis: c.items, assets: s.items }));
     }, 150);
     return () => {
       live = false;
       window.clearTimeout(t);
     };
-  }, [q]);
+  }, [q, staff]);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
@@ -67,6 +72,50 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
           </>
         ),
       }));
+    const here = found.q === needle;
+    const as = (here ? found.articles : []).map<Hit>((a) => ({
+      id: `a${a.id}`,
+      group: "Articoli",
+      hash: `/kb/${a.id}`,
+      render: () => (
+        <>
+          <BookOpen size={16} className="shrink-0 text-slate-400" />
+          <span className="tabular shrink-0 text-xs font-bold text-slate-500">{a.key}</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{a.title}</span>
+        </>
+      ),
+    }));
+    const cs2 = (here ? found.cis : []).map<Hit>((c) => {
+      const Icon = ciType(c.type).icon;
+      return {
+        id: `ci${c.id}`,
+        group: "CMDB",
+        hash: `/cmdb/${c.id}`,
+        render: () => (
+          <>
+            <Icon size={16} className="shrink-0" style={{ color: ciType(c.type).color }} />
+            <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+            <span className="truncate text-xs text-slate-500">{ciType(c.type).label}</span>
+          </>
+        ),
+      };
+    });
+    const ss = (here ? found.assets : []).map<Hit>((a) => {
+      const Icon = assetCategory(a.category).icon;
+      return {
+        id: `as${a.id}`,
+        group: "Asset",
+        hash: `/asset/${a.id}`,
+        render: () => (
+          <>
+            <Icon size={16} className="shrink-0 text-slate-400" />
+            <span className="tabular shrink-0 text-xs font-bold text-slate-500">{a.tag}</span>
+            <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
+            <span className="truncate text-xs text-slate-500">{a.assignedTo}</span>
+          </>
+        ),
+      };
+    });
     const ps = people
       .filter((p) => matches(needle, p.name, p.email, p.team, p.skills.join(" ")))
       .slice(0, 4)
@@ -99,7 +148,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
           </>
         ),
       }));
-    return [...ts, ...ps, ...cs];
+    return [...ts, ...as, ...cs2, ...ss, ...ps, ...cs];
   }, [q, found, people, categories]);
 
   const all = q.trim() ? [...hits, { id: "all", group: "Ticket" as const, hash: `/ticket?f=q:${encodeURIComponent(q.trim())}`, render: () => null }] : [];
@@ -146,14 +195,14 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
                 if (h) pick(h);
               }
             }}
-            placeholder="Cerca ticket, persone, categorie…"
+            placeholder="Cerca ticket, articoli, CI, asset, persone…"
             className="h-14 flex-1 bg-transparent text-[15px] outline-none placeholder:text-slate-400"
             aria-label="Testo da cercare"
           />
           <kbd className="rounded-md border border-line px-1.5 text-[10px] font-semibold text-slate-400">Esc</kbd>
         </label>
         <div className="max-h-[55vh] overflow-y-auto p-2">
-          {!q.trim() && <p className="px-3 py-6 text-center text-sm text-slate-500">Scrivi un codice (INC-1), un titolo, una persona o una categoria.</p>}
+          {!q.trim() && <p className="px-3 py-6 text-center text-sm text-slate-500">Scrivi un codice (INC-1, KB-3, AST-00001), un titolo, un CI, una persona o una categoria.</p>}
           {q.trim() && hits.length === 0 && (
             <p className="px-3 py-4 text-sm text-slate-500">{found.q === q.trim() ? `Nessun risultato per “${q.trim()}”.` : "Cerco…"}</p>
           )}

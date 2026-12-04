@@ -19,8 +19,10 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/admin"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/automation"
+	"github.com/coobox-89/itsm-open-project/internal/cmdb"
 	"github.com/coobox-89/itsm-open-project/internal/desk"
 	"github.com/coobox-89/itsm-open-project/internal/inbound"
+	"github.com/coobox-89/itsm-open-project/internal/kb"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
 )
 
@@ -42,6 +44,9 @@ type Options struct {
 	Automations *automation.Service
 	// SMTPConfigured tells the console whether emails leave the outbox.
 	SMTPConfigured bool
+	// CMDB keeps configuration items and assets; KB the knowledge base.
+	CMDB *cmdb.Service
+	KB   *kb.Service
 	// Desk holds canned responses, macros and signatures; nil turns them off.
 	Desk *desk.Service
 	// Inbound reads the mailboxes that open tickets; nil turns them off.
@@ -109,9 +114,23 @@ func New(o Options) http.Handler {
 			r.Get("/notifications", h.notifications)
 			r.Post("/notifications/read", h.readNotifications)
 			// Files: requesters reach the ones of their own tickets.
+			// Companies and tags: requesters get an empty list.
+			r.Get("/organizations", h.listOrganizations)
+			r.Get("/tags", h.listTags)
 			r.Post("/tickets/{id}/attachments", h.uploadAttachment)
 			r.Get("/attachments/{id}", h.downloadAttachment)
 			r.Delete("/attachments/{id}", h.deleteAttachment)
+			// Knowledge base: requesters read the published public articles.
+			r.Group(func(r chi.Router) {
+				r.Use(h.modules)
+				r.Get("/kb/articles", h.listArticles)
+				r.Get("/kb/articles/{id}", h.getArticle)
+				r.Post("/kb/articles/{id}/vote", h.voteArticle)
+				r.Get("/kb/suggest", h.suggestArticles)
+				r.Get("/tickets/{id}/knowledge", h.ticketKnowledge)
+				r.Get("/me/assets", h.myAssets)
+				r.Post("/tickets/{id}/cmdb", h.linkTicket)
+			})
 			r.Group(func(r chi.Router) {
 				r.Use(require(auth.RoleAgent))
 				r.Patch("/tickets/{id}", h.updateTicket)
@@ -121,8 +140,6 @@ func New(o Options) http.Handler {
 				r.Post("/tickets/{id}/suggestions", h.suggest)
 				r.Post("/ai-interactions/{id}/decision", h.decide)
 				r.Get("/people", h.listPeople)
-				r.Get("/organizations", h.listOrganizations)
-				r.Get("/tags", h.listTags)
 				r.Post("/tickets/{id}/links", h.addLink)
 				r.Delete("/tickets/{id}/links/{other}", h.removeLink)
 				r.Post("/tickets/{id}/merge", h.mergeTicket)
@@ -130,6 +147,29 @@ func New(o Options) http.Handler {
 				r.Get("/responses", h.listResponses)
 				r.Get("/macros", h.listMacros)
 				r.Get("/signature", h.mySignature)
+				r.Group(func(r chi.Router) {
+					r.Use(h.modules)
+					r.Get("/tickets/{id}/cmdb", h.ticketLinks)
+					r.Delete("/tickets/{id}/cmdb/{kind}/{target}", h.unlinkTicket)
+					r.Post("/tickets/{id}/knowledge", h.linkArticle)
+					r.Delete("/tickets/{id}/knowledge/{article}", h.unlinkArticle)
+					r.Get("/cmdb/cis", h.listCIs)
+					r.Post("/cmdb/cis", h.saveCI)
+					r.Get("/cmdb/cis/{id}", h.getCI)
+					r.Put("/cmdb/cis/{id}", h.saveCI)
+					r.Post("/cmdb/relations", h.addRelation)
+					r.Delete("/cmdb/relations/{id}", h.deleteRelation)
+					r.Get("/assets", h.listAssets)
+					r.Post("/assets", h.saveAsset)
+					r.Get("/assets/{id}", h.getAsset)
+					r.Put("/assets/{id}", h.saveAsset)
+					r.Post("/kb/articles", h.saveArticle)
+					r.Put("/kb/articles/{id}", h.saveArticle)
+					// Removing records is for administrators; the others retire or archive them.
+					r.With(require(auth.RoleAdmin)).Delete("/cmdb/cis/{id}", h.deleteCI)
+					r.With(require(auth.RoleAdmin)).Delete("/assets/{id}", h.deleteAsset)
+					r.With(require(auth.RoleAdmin)).Delete("/kb/articles/{id}", h.deleteArticle)
+				})
 			})
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(require(auth.RoleAdmin))
@@ -344,6 +384,7 @@ func (h *handlers) createTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	h.syncCI(r, t)
 	writeJSON(w, http.StatusCreated, t)
 }
 
@@ -372,6 +413,7 @@ func (h *handlers) updateTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	h.syncCI(r, t)
 	writeJSON(w, http.StatusOK, t)
 }
 

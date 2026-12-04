@@ -8,15 +8,22 @@ import { Card, StatusPill, inputClass } from "./ui";
 // Help desk tools on the ticket page: files, tags, company, links,
 // merging, macros and canned responses.
 
+/** True once the session is known and belongs to the service desk. */
+export function useIsStaff() {
+  const { session } = useStore();
+  return !!session && session.user.role !== "requester";
+}
+
 let orgCache: Promise<Organization[]> | null = null;
 /** The customer companies, loaded once per page view. */
 export function useOrganizations(enabled = true) {
   const [list, setList] = useState<Organization[]>([]);
+  const staff = useIsStaff();
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !staff) return;
     orgCache ??= api.organizations().catch(() => []);
     void orgCache.then(setList);
-  }, [enabled]);
+  }, [enabled, staff]);
   return list;
 }
 export const forgetOrganizations = () => {
@@ -148,12 +155,14 @@ export function TagEditor({ tags, onChange }: { tags: string[]; onChange: (tags:
   const [text, setText] = useState("");
   const [known, setKnown] = useState<string[]>([]);
   const [focus, setFocus] = useState(false);
+  const staff = useIsStaff();
   useEffect(() => {
+    if (!staff) return;
     api
       .tags()
       .then((l) => setKnown(l.map((x) => x.name)))
       .catch(() => setKnown([]));
-  }, []);
+  }, [staff]);
   const lower = tags.map((t) => t.toLowerCase());
   const hints = useMemo(
     () => known.filter((k) => !lower.includes(k.toLowerCase()) && k.toLowerCase().includes(text.trim().toLowerCase())).slice(0, 6),
@@ -388,11 +397,12 @@ export function fillResponse(body: string, t: Ticket, agent: string) {
 let responseCache: Promise<CannedResponse[]> | null = null;
 export function useResponses(enabled: boolean) {
   const [list, setList] = useState<CannedResponse[]>([]);
+  const staff = useIsStaff();
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !staff) return;
     responseCache ??= api.responses().catch(() => []);
     void responseCache.then(setList);
-  }, [enabled]);
+  }, [enabled, staff]);
   return list;
 }
 

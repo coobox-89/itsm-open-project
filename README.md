@@ -1,6 +1,6 @@
 # Alveo
 
-Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA ed esperienza (XLA), assistente integrato con il provider che scegli, e in arrivo CMDB, asset, knowledge base, contratti, fornitori e progetti. Gira On-Prem o in SaaS con lo stesso codice.
+Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: ticketing, SLA ed esperienza (XLA), assistente integrato con il provider che scegli, CMDB, asset e knowledge base; in arrivo contratti, fornitori e progetti. Gira On-Prem o in SaaS con lo stesso codice.
 
 [English version](README.en.md)
 
@@ -19,6 +19,9 @@ Alveo è una piattaforma ITSM open source, pensata per MSP e aziende italiane: t
 - **SLA su calendario lavorativo**: lun-ven 9-18 Europe/Rome, festività nazionali italiane e Pasquetta escluse; lo stato "In attesa" ferma il tempo. Stati: in tempo, a rischio (dall'80%), scaduto, in pausa, rispettato.
 - **XLA**: punteggio 0-100 che combina soddisfazione (CSAT 1-5), sforzo percepito (CES 1-7) e tono dei messaggi; ogni riapertura pesa sul punteggio.
 - **Assistente**: sintesi, categoria, priorità e bozza di risposta. Funziona con OpenAI, Anthropic, Mistral, Ollama o qualsiasi endpoint compatibile OpenAI, oppure senza alcun modello (regole locali). Verso i provider esterni i dati personali (email, IBAN, codice fiscale, partita IVA, telefono, IP) vengono mascherati. Ogni suggerimento e la decisione dell'operatore (accettato, modificato, scartato) sono registrati.
+- **CMDB**: configuration item (servizi di business, applicazioni, server, database, rete, storage, cloud…) con stato, ambiente, criticità, owner, gruppo di supporto e attributi liberi; relazioni "dipende da", "gira su", "è ospitato su", "usa", "è collegato a" e **analisi d'impatto**: per ogni elemento cosa si ferma se si guasta (fino a 6 livelli) e da cosa dipende. Il CI scritto nella scheda ITIL del ticket viene collegato da solo; sul ticket si vedono i servizi impattati e gli altri ticket aperti sullo stesso elemento.
+- **Asset management**: registro di dispositivi e apparati con codice automatico (AST-00001), seriale univoco, assegnatario, sede, fornitore, costo, garanzia (in scadenza entro 60 giorni o scaduta) e collegamento al CI; stati da ordinato a smaltito e storico di ogni assegnazione, restituzione, riparazione e spostamento. Il richiedente indica il suo dispositivo quando apre un ticket.
+- **Knowledge base**: articoli interni o pubblici con bozze, pubblicazione, archivio, data di revisione e versioni; ricerca full-text in italiano, voto "ti è stato utile?" (uno per persona). Gli articoli vengono suggeriti sul ticket dal suo testo e al richiedente mentre scrive un nuovo ticket; un clic li porta nella risposta o nella nota, e dalla soluzione di un ticket nasce un articolo già collegato.
 - **Multi-tenant** con Row-Level Security di PostgreSQL e **audit log** append-only a catena di hash.
 
 ## Avvio rapido con Docker
