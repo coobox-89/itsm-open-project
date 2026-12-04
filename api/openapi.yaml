@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Alveo API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     API REST v1 di Alveo. L'interfaccia web usa solo questi endpoint.
 
@@ -786,6 +786,317 @@ paths:
       responses:
         "200": { description: Processo predefinito, content: { application/json: { schema: { $ref: "#/components/schemas/Workflow" } } } }
 
+  # CMDB, asset e knowledge base
+  /cmdb/cis:
+    get:
+      summary: Configuration item della CMDB, con conteggi per tipo (agente)
+      operationId: listCIs
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Cerca in nome, descrizione, owner, gruppo, sede e attributi }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/CIType" } }
+        - { name: status, in: query, schema: { type: string, enum: [planned, active, maintenance, retired] } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Una pagina di configuration item
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CI" } }
+                  total: { type: integer }
+                  byType: { type: object, additionalProperties: { type: integer } }
+    post:
+      summary: Crea un configuration item (agente)
+      operationId: createCI
+      requestBody: { $ref: "#/components/requestBodies/CI" }
+      responses:
+        "201": { $ref: "#/components/responses/CIDetail" }
+        "422": { $ref: "#/components/responses/Error" }
+  /cmdb/cis/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Un configuration item con relazioni, analisi d'impatto, ticket e asset (agente)
+      description: "`impacted` elenca ciò che smette di funzionare se l'elemento si guasta; `dependsOn` ciò da cui dipende, fino a 6 livelli."
+      operationId: getCI
+      responses:
+        "200": { $ref: "#/components/responses/CIDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Modifica un configuration item (agente)
+      operationId: updateCI
+      requestBody: { $ref: "#/components/requestBodies/CI" }
+      responses:
+        "200": { $ref: "#/components/responses/CIDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un configuration item con le sue relazioni (admin)
+      operationId: deleteCI
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /cmdb/relations:
+    post:
+      summary: Collega due configuration item, "source kind target" (agente)
+      description: La sorgente dipende dalla destinazione, quindi un guasto della destinazione impatta la sorgente.
+      operationId: addCIRelation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, target, kind]
+              properties:
+                source: { type: string, format: uuid }
+                target: { type: string, format: uuid }
+                kind: { $ref: "#/components/schemas/RelationKind" }
+      responses:
+        "201": { description: Relazione creata, content: { application/json: { schema: { $ref: "#/components/schemas/CIRelation" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /cmdb/relations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Rimuove una relazione (agente)
+      operationId: deleteCIRelation
+      responses:
+        "204": { description: Rimossa }
+        "404": { $ref: "#/components/responses/Error" }
+  /assets:
+    get:
+      summary: Registro degli asset con riepilogo (agente)
+      operationId: listAssets
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Cerca in codice, nome, seriale, assegnatario, modello, produttore e sede }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/AssetCategory" } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/AssetStatus" } }
+        - { name: assignedTo, in: query, schema: { type: string } }
+        - { name: warranty, in: query, schema: { type: string, enum: [expiring, expired] }, description: Garanzia in scadenza entro 60 giorni o già scaduta }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Una pagina del registro
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Asset" } }
+                  total: { type: integer }
+                  stats:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      inUse: { type: integer }
+                      inStock: { type: integer }
+                      inRepair: { type: integer }
+                      retired: { type: integer }
+                      warrantyExpiring: { type: integer }
+                      warrantyExpired: { type: integer }
+                      value: { type: number }
+    post:
+      summary: Registra un asset (agente)
+      description: Senza codice ne viene assegnato uno (AST-00001). Assegnare un asset lo mette in uso; toglierlo a chi lo aveva lo riporta in magazzino.
+      operationId: createAsset
+      requestBody: { $ref: "#/components/requestBodies/Asset" }
+      responses:
+        "201": { $ref: "#/components/responses/AssetDetail" }
+        "422": { $ref: "#/components/responses/Error" }
+  /assets/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Un asset con storico e ticket (agente)
+      operationId: getAsset
+      responses:
+        "200": { $ref: "#/components/responses/AssetDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Modifica un asset; i cambi di stato, assegnatario e sede finiscono nello storico (agente)
+      operationId: updateAsset
+      requestBody: { $ref: "#/components/requestBodies/Asset" }
+      responses:
+        "200": { $ref: "#/components/responses/AssetDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un asset registrato per errore (admin)
+      operationId: deleteAsset
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /me/assets:
+    get:
+      summary: I dispositivi assegnati a chi ha fatto l'accesso
+      operationId: myAssets
+      responses:
+        "200":
+          description: Asset assegnati
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/AssetRef" } } } } } }
+  /tickets/{id}/cmdb:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Configuration item e asset collegati al ticket (agente)
+      description: Il CI scritto nella scheda ITIL viene collegato in automatico se la CMDB lo conosce. Per ogni CI indica gli altri ticket aperti e i servizi impattati; `requesterAssets` elenca i dispositivi del richiedente.
+      operationId: ticketLinks
+      responses:
+        "200": { $ref: "#/components/responses/TicketLinks" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Collega un CI o un asset al ticket
+      description: Il richiedente può collegare solo un proprio dispositivo a un proprio ticket.
+      operationId: linkTicket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [ci, asset] }
+                id: { type: string, format: uuid }
+      responses:
+        "201": { $ref: "#/components/responses/TicketLinks" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/cmdb/{kind}/{target}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [ci, asset] } }
+      - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Scollega un CI o un asset dal ticket (agente)
+      operationId: unlinkTicket
+      responses:
+        "200": { $ref: "#/components/responses/TicketLinks" }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/knowledge:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Articoli collegati al ticket e articoli suggeriti dal suo testo
+      description: Il richiedente vede solo gli articoli pubblici pubblicati.
+      operationId: ticketKnowledge
+      responses:
+        "200": { $ref: "#/components/responses/TicketKnowledge" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Collega un articolo al ticket (agente)
+      operationId: linkArticle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [articleId], properties: { articleId: { type: string, format: uuid } } }
+      responses:
+        "201": { $ref: "#/components/responses/TicketKnowledge" }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/knowledge/{article}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: article, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Scollega un articolo dal ticket (agente)
+      operationId: unlinkArticle
+      responses:
+        "200": { $ref: "#/components/responses/TicketKnowledge" }
+        "404": { $ref: "#/components/responses/Error" }
+  /kb/articles:
+    get:
+      summary: Articoli della knowledge base
+      description: Con `q` la ricerca è full-text in italiano, ordinata per pertinenza. Il richiedente vede solo gli articoli pubblici pubblicati.
+      operationId: listArticles
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, published, archived] } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: review, in: query, schema: { type: boolean }, description: Solo gli articoli pubblicati da rivedere }
+        - { name: limit, in: query, schema: { type: integer, maximum: 100, default: 30 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Una pagina di articoli
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Article" } }
+                  total: { type: integer }
+                  counts:
+                    type: object
+                    properties:
+                      draft: { type: integer }
+                      published: { type: integer }
+                      archived: { type: integer }
+                      review: { type: integer }
+    post:
+      summary: Scrive un articolo (agente)
+      description: Con `ticketId` l'articolo nasce collegato al ticket da cui è stato scritto.
+      operationId: createArticle
+      requestBody: { $ref: "#/components/requestBodies/Article" }
+      responses:
+        "201": { $ref: "#/components/responses/ArticleDetail" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kb/articles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Un articolo con versioni e ticket collegati; la lettura di un articolo pubblicato conta una visualizzazione
+      operationId: getArticle
+      responses:
+        "200": { $ref: "#/components/responses/ArticleDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Modifica un articolo; ogni cambio del testo salva una nuova versione (agente)
+      operationId: updateArticle
+      requestBody: { $ref: "#/components/requestBodies/Article" }
+      responses:
+        "200": { $ref: "#/components/responses/ArticleDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un articolo (admin)
+      operationId: deleteArticle
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /kb/articles/{id}/vote:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Indica se l'articolo è stato utile (un voto per persona, modificabile)
+      operationId: voteArticle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [helpful], properties: { helpful: { type: boolean } } }
+      responses:
+        "200": { description: Articolo aggiornato, content: { application/json: { schema: { $ref: "#/components/schemas/Article" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kb/suggest:
+    get:
+      summary: Articoli pubblicati che possono rispondere a un testo, ad esempio mentre si apre un ticket
+      operationId: suggestArticles
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 10, default: 5 } }
+      responses:
+        "200":
+          description: Articoli suggeriti, dal più pertinente
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Article" } } } } } }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -793,6 +1104,15 @@ components:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     ApprovalToken: { name: token, in: path, required: true, description: Spazio di lavoro e segreto del link, separati da un punto, schema: { type: string } }
   requestBodies:
+    CI:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/CI" } } }
+    Asset:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/Asset" } } }
+    Article:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/Article" } } }
     Decision:
       required: true
       content:
@@ -835,6 +1155,52 @@ components:
               model: { type: string }
               active: { type: boolean }
   responses:
+    CIDetail:
+      description: Configuration item
+      content: { application/json: { schema: { $ref: "#/components/schemas/CIDetail" } } }
+    AssetDetail:
+      description: Asset
+      content: { application/json: { schema: { $ref: "#/components/schemas/AssetDetail" } } }
+    ArticleDetail:
+      description: Articolo
+      content: { application/json: { schema: { $ref: "#/components/schemas/ArticleDetail" } } }
+    TicketLinks:
+      description: Collegamenti del ticket
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              cis:
+                type: array
+                items:
+                  allOf:
+                    - $ref: "#/components/schemas/CIRef"
+                    - type: object
+                      properties:
+                        environment: { type: string }
+                        supportGroup: { type: string }
+                        owner: { type: string }
+                        linkedBy: { type: string }
+                        otherOpen: { type: integer, description: Altri ticket aperti sullo stesso CI }
+                        impacted: { type: integer, description: Elementi che dipendono dal CI }
+                        services: { type: array, items: { type: string }, description: Servizi di business impattati }
+              assets:
+                type: array
+                items:
+                  allOf:
+                    - $ref: "#/components/schemas/AssetRef"
+                    - { type: object, properties: { linkedBy: { type: string } } }
+              requesterAssets: { type: array, items: { $ref: "#/components/schemas/AssetRef" } }
+    TicketKnowledge:
+      description: Articoli del ticket
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              linked: { type: array, items: { $ref: "#/components/schemas/Article" } }
+              suggested: { type: array, items: { $ref: "#/components/schemas/Article" } }
     Approval:
       description: Approvazione
       content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } }
@@ -870,6 +1236,158 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/AIConnection" } } }
 
   schemas:
+    CIType: { type: string, enum: [service, application, server, database, network, storage, workstation, printer, cloud, other] }
+    RelationKind: { type: string, enum: [depends_on, runs_on, hosted_on, uses, connects_to] }
+    AssetCategory: { type: string, enum: [laptop, desktop, monitor, phone, tablet, server, network, printer, peripheral, vehicle, furniture, other] }
+    AssetStatus: { type: string, enum: [ordered, in_stock, in_use, in_repair, retired, disposed] }
+    CI:
+      type: object
+      required: [name, type]
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 120, description: Univoco nello spazio di lavoro, es. SRV-DB-01 }
+        type: { $ref: "#/components/schemas/CIType" }
+        status: { type: string, enum: [planned, active, maintenance, retired], default: active }
+        environment: { type: string, enum: [production, staging, test, development], default: production }
+        criticality: { type: integer, minimum: 1, maximum: 4, default: 3, description: 1 è la massima }
+        owner: { type: string }
+        supportGroup: { type: string }
+        location: { type: string }
+        description: { type: string, maxLength: 5000 }
+        attributes: { type: object, additionalProperties: { type: string }, maxProperties: 40 }
+        openTickets: { type: integer, readOnly: true }
+        relations: { type: integer, readOnly: true }
+        createdAt: { type: string, format: date-time, readOnly: true }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    CIRef:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/CIType" }
+        status: { type: string }
+        criticality: { type: integer }
+        depth: { type: integer, description: Distanza nell'analisi d'impatto }
+    CIRelation:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/RelationKind" }
+        source: { $ref: "#/components/schemas/CIRef" }
+        target: { $ref: "#/components/schemas/CIRef" }
+    TicketRef:
+      type: object
+      properties:
+        id: { type: string }
+        key: { type: string }
+        type: { $ref: "#/components/schemas/TicketType" }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        priority: { type: integer }
+        requester: { type: string }
+        createdAt: { type: string, format: date-time }
+        linkedBy: { type: string }
+    CIDetail:
+      allOf:
+        - $ref: "#/components/schemas/CI"
+        - type: object
+          properties:
+            relations: { type: array, items: { $ref: "#/components/schemas/CIRelation" } }
+            impacted: { type: array, items: { $ref: "#/components/schemas/CIRef" } }
+            dependsOn: { type: array, items: { $ref: "#/components/schemas/CIRef" } }
+            tickets: { type: array, items: { $ref: "#/components/schemas/TicketRef" } }
+            assets: { type: array, items: { $ref: "#/components/schemas/AssetRef" } }
+    Asset:
+      type: object
+      required: [name, category]
+      properties:
+        id: { type: string, readOnly: true }
+        tag: { type: string, maxLength: 60, description: Codice asset; vuoto per assegnarlo in automatico }
+        name: { type: string, maxLength: 160 }
+        category: { $ref: "#/components/schemas/AssetCategory" }
+        status: { $ref: "#/components/schemas/AssetStatus" }
+        manufacturer: { type: string }
+        model: { type: string }
+        serial: { type: string, description: Univoco nello spazio di lavoro }
+        assignedTo: { type: string }
+        location: { type: string }
+        supplier: { type: string }
+        purchaseDate: { type: string, description: AAAA-MM-GG o vuoto }
+        cost: { type: [number, "null"] }
+        warrantyEnd: { type: string, description: AAAA-MM-GG o vuoto }
+        ciId: { type: string, description: Configuration item collegato }
+        notes: { type: string, maxLength: 5000 }
+        ciName: { type: string, readOnly: true }
+        warranty: { type: string, enum: [valid, expiring, expired, none], readOnly: true }
+        openTickets: { type: integer, readOnly: true }
+        createdAt: { type: string, format: date-time, readOnly: true }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    AssetRef:
+      type: object
+      properties:
+        id: { type: string }
+        tag: { type: string }
+        name: { type: string }
+        category: { $ref: "#/components/schemas/AssetCategory" }
+        status: { $ref: "#/components/schemas/AssetStatus" }
+        assignedTo: { type: string }
+        warranty: { type: string, enum: [valid, expiring, expired, none] }
+    AssetDetail:
+      allOf:
+        - $ref: "#/components/schemas/Asset"
+        - type: object
+          properties:
+            events:
+              type: array
+              items:
+                type: object
+                properties:
+                  actor: { type: string }
+                  action: { type: string }
+                  detail: { type: string }
+                  at: { type: string, format: date-time }
+            tickets: { type: array, items: { $ref: "#/components/schemas/TicketRef" } }
+    Article:
+      type: object
+      required: [title]
+      properties:
+        id: { type: string, readOnly: true }
+        key: { type: string, readOnly: true, description: Es. KB-12 }
+        title: { type: string, maxLength: 200 }
+        summary: { type: string, maxLength: 600 }
+        body: { type: string, maxLength: 100000 }
+        category: { type: string }
+        tags: { type: array, items: { type: string }, maxItems: 15 }
+        status: { type: string, enum: [draft, published, archived], default: draft }
+        audience: { type: string, enum: [internal, public], default: internal, description: Pubblico è visibile anche ai richiedenti }
+        reviewAt: { type: string, description: Data di revisione AAAA-MM-GG o vuoto }
+        ticketId: { type: string, writeOnly: true, description: Ticket da cui nasce l'articolo }
+        author: { type: string, readOnly: true }
+        version: { type: integer, readOnly: true }
+        views: { type: integer, readOnly: true }
+        helpful: { type: integer, readOnly: true }
+        notHelpful: { type: integer, readOnly: true }
+        tickets: { type: integer, readOnly: true }
+        score: { type: number, readOnly: true }
+        createdAt: { type: string, format: date-time, readOnly: true }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+        publishedAt: { type: string, format: date-time, readOnly: true }
+    ArticleDetail:
+      allOf:
+        - $ref: "#/components/schemas/Article"
+        - type: object
+          properties:
+            versions:
+              type: array
+              items:
+                type: object
+                properties:
+                  version: { type: integer }
+                  title: { type: string }
+                  author: { type: string }
+                  at: { type: string, format: date-time }
+            linkedTickets: { type: array, items: { $ref: "#/components/schemas/TicketRef" } }
+            myVote: { type: string, enum: ["", helpful, not_helpful] }
     AutomationGraph:
       type: object
       description: Il disegno dell'editor. Il trigger parte da created, stage_changed, assigned, commented (filtro from requester o agent), sla_at_risk o sla_breached. Tipi di nodo trigger, condition, approval, email, notify, set_stage, set_field, assign, note; le uscite di condition sono yes e no, quelle di approval approved e rejected.

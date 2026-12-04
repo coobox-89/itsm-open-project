@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"fmt"
 	"slices"
 )
 
@@ -153,3 +154,15 @@ func (s *Service) TenantWorkflows(ctx context.Context, tenantID string) (string,
 	}
 	return cfg.Mode, out, nil
 }
+
+// KeyFor is the code people use for a ticket, e.g. INC-42.
+func KeyFor(typ string, number int64) string {
+	p, ok := typePrefix[typ]
+	if !ok {
+		p = "TKT"
+	}
+	return fmt.Sprintf("%s-%d", p, number)
+}
+
+// LooksLikeUUID reports whether s has the shape of a UUID.
+func LooksLikeUUID(s string) bool { return looksLikeUUID(s) }

@@ -1,6 +1,6 @@
 # Alveo
 
-Open-source ITSM platform built for MSPs and Italian organisations: ticketing, SLA and experience (XLA) tracking, and a built-in assistant that works with the model provider you choose. CMDB, assets, knowledge base, contracts, vendors and projects are on the roadmap. Runs On-Prem or as SaaS from the same code.
+Open-source ITSM platform built for MSPs and Italian organisations: ticketing, SLA and experience (XLA) tracking, a built-in assistant that works with the model provider you choose, a CMDB with impact analysis, asset management and a knowledge base. Contracts, vendors and projects are on the roadmap. Runs On-Prem or as SaaS from the same code.
 
 [Versione italiana](README.md)
 
