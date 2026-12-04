@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/coobox-89/itsm-open-project/internal/db"
-	"github.com/coobox-89/itsm-open-project/internal/sla"
 )
 
 // Views are the quick filters of the ticket list. The SLA ones (attention,
@@ -289,7 +288,7 @@ func fetch(ctx context.Context, tx pgx.Tx, where string, args []any, tail string
 // slaStates computes the SLA state of the open tickets that match, reading
 // only the columns and the pause history the computation needs.
 func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where string, args []any) ([]slaRow, error) {
-	rows, err := tx.Query(ctx, `SELECT t.id, t.priority, t.created_at, t.updated_at FROM tickets t WHERE `+where+` AND `+viewSQL["open"], args...)
+	rows, err := tx.Query(ctx, `SELECT t.id, t.priority, t.created_at, t.updated_at, t.organization FROM tickets t WHERE `+where+` AND `+viewSQL["open"], args...)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +297,7 @@ func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where st
 	for rows.Next() {
 		var r slaRow
 		var prio int16
-		if err := rows.Scan(&r.t.ID, &prio, &r.t.CreatedAt, &r.updated); err != nil {
+		if err := rows.Scan(&r.t.ID, &prio, &r.t.CreatedAt, &r.updated, &r.t.Organization); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -344,7 +343,7 @@ func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where st
 }
 
 func slaState(cfg Config, t *Ticket, now time.Time) string {
-	return string(sla.Evaluate(cfg.Calendar, slaInput(cfg, t), now).State)
+	return string(cfg.evaluate(t, now).State)
 }
 
 func sortRows(rs []slaRow, by string) {

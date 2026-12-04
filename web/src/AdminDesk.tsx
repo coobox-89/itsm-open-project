@@ -158,6 +158,7 @@ export function Companies() {
                 <p className="truncate text-xs text-slate-500">
                   {o.domains.length ? o.domains.map((d) => "@" + d).join(" · ") : "nessun dominio"}
                   {o.vat && ` · P.IVA ${o.vat}`}
+                  {o.slaPlan && ` · SLA ${o.slaPlan}`}
                 </p>
               </div>
               <span className="text-xs text-slate-500">{o.people} persone</span>

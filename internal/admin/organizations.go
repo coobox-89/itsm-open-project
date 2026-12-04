@@ -19,6 +19,8 @@ type Organization struct {
 	Phone   string   `json:"phone"`
 	Notes   string   `json:"notes"`
 	Active  bool     `json:"active"`
+	// SLAPlan names the plan of the company's contract, set from the plan.
+	SLAPlan string `json:"slaPlan"`
 	// People and Open are counted for the console.
 	People int `json:"people"`
 	Open   int `json:"open"`
@@ -61,6 +63,7 @@ func (s *Service) Organizations(ctx context.Context, tenantID string) ([]Organiz
 	out := []Organization{}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT o.id, o.name, o.domains, o.vat, o.phone, o.notes, o.active,
+				coalesce((SELECT p.name FROM sla_plans p WHERE p.id = o.sla_plan_id), ''),
 				(SELECT count(*) FROM people p WHERE p.organization = o.name),
 				(SELECT count(*) FROM tickets t WHERE t.organization = o.name AND t.status NOT IN ('resolved', 'closed'))
 			FROM organizations o ORDER BY lower(o.name)`)
@@ -69,7 +72,7 @@ func (s *Service) Organizations(ctx context.Context, tenantID string) ([]Organiz
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Organization, error) {
 			var o Organization
-			return o, r.Scan(&o.ID, &o.Name, &o.Domains, &o.VAT, &o.Phone, &o.Notes, &o.Active, &o.People, &o.Open)
+			return o, r.Scan(&o.ID, &o.Name, &o.Domains, &o.VAT, &o.Phone, &o.Notes, &o.Active, &o.SLAPlan, &o.People, &o.Open)
 		})
 		return err
 	})

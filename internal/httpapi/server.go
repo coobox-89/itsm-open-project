@@ -160,6 +160,9 @@ func New(o Options) http.Handler {
 				r.Post("/tickets/{id}/time", h.addTime)
 				r.Delete("/time/{id}", h.deleteTime)
 				r.Get("/reports/time", h.timeReport)
+				r.Get("/reports/tickets", h.ticketReport)
+				// Monitoring systems open and close incidents with an API token.
+				r.Post("/alarms", h.alarm)
 				r.Post("/tickets/{id}/follow", h.follow)
 				r.Post("/tickets/{id}/presence", h.presence)
 				r.Delete("/tickets/{id}/presence", h.leavePresence)
@@ -242,6 +245,14 @@ func New(o Options) http.Handler {
 				r.Post("/checklist-templates", h.saveChecklistTemplate)
 				r.Put("/checklist-templates/{id}", h.saveChecklistTemplate)
 				r.Delete("/checklist-templates/{id}", h.deleteChecklistTemplate)
+				r.Get("/custom-fields", h.listCustomFields)
+				r.Post("/custom-fields", h.saveCustomField)
+				r.Put("/custom-fields/{id}", h.saveCustomField)
+				r.Delete("/custom-fields/{id}", h.deleteCustomField)
+				r.Get("/sla-plans", h.listSLAPlans)
+				r.Post("/sla-plans", h.saveSLAPlan)
+				r.Put("/sla-plans/{id}", h.saveSLAPlan)
+				r.Delete("/sla-plans/{id}", h.deleteSLAPlan)
 				r.Get("/signatures", h.listSignatures)
 				r.Post("/signatures", h.saveSignature)
 				r.Put("/signatures/{id}", h.saveSignature)
@@ -377,7 +388,7 @@ func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) listViews(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
-	vs, err := h.o.Tickets.ListViews(r.Context(), p.TenantID, p.UserID)
+	vs, err := h.o.Tickets.ListViews(r.Context(), p.TenantID, p.UserID, p.Can(auth.RoleAgent))
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -391,6 +402,8 @@ func (h *handlers) saveView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
+	// Only the service desk shares views with the team.
+	in.Shared = in.Shared && p.Can(auth.RoleAgent)
 	v, err := h.o.Tickets.SaveView(r.Context(), p.TenantID, p.UserID, in)
 	if err != nil {
 		fail(w, r, err)

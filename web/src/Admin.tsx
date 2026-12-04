@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Bot, Building, Building2, Download, KeyRound, Lock, PlugZap, UserX, MailOpen, MessageSquareText, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowRight, Bot, Building, Building2, Download, KeyRound, ListPlus, Lock, PlugZap, UserX, MailOpen, MessageSquareText, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
 import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type TicketType, type WorkflowMode, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
@@ -8,6 +8,7 @@ import { nodeMeta } from "./flow";
 import { OrganizationSelect } from "./desk";
 import { Companies, DeskTools, MailIn } from "./AdminDesk";
 import { Integrations, Privacy } from "./AdminOps";
+import { Alarms, CustomFields, SLAPlans } from "./AdminService";
 
 // The canvas library is loaded only when the editor opens.
 const WorkflowEditor = lazy(() => import("./WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
@@ -23,6 +24,7 @@ const tabs = [
   { id: "arrivo", label: "Posta in arrivo", icon: MailOpen },
   { id: "posta", label: "Posta in uscita", icon: Inbox },
   { id: "categorie", label: "Categorie", icon: Tags },
+  { id: "campi", label: "Campi personalizzati", icon: ListPlus },
   { id: "persone", label: "Persone e ruoli", icon: Users },
   { id: "integrazioni", label: "Integrazioni", icon: PlugZap },
   { id: "privacy", label: "Privacy e conservazione", icon: Lock },
@@ -114,6 +116,8 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
           {usesSettings && !settings && <div className="ai-shimmer h-72 rounded-2xl" />}
           {settings && current.id === "generale" && <General s={settings} set={setSettings} />}
           {settings && current.id === "sla" && <Hours s={settings} set={setSettings} />}
+          {settings && current.id === "sla" && <SLAPlans />}
+          {current.id === "campi" && <CustomFields />}
           {settings && current.id === "xla" && <Experience s={settings} set={setSettings} />}
           {settings && current.id === "workflow" && <WorkflowSettings s={settings} set={setSettings} />}
           {settings && current.id === "assistente" && <Assistant s={settings} set={setSettings} />}
@@ -125,6 +129,7 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
           {current.id === "risposte" && <DeskTools />}
           {current.id === "arrivo" && <MailIn />}
           {current.id === "integrazioni" && <Integrations />}
+          {current.id === "integrazioni" && <Alarms />}
           {settings && current.id === "privacy" && <Privacy s={settings} set={setSettings} />}
 
           {usesSettings && settings && (
@@ -1043,6 +1048,10 @@ const actionLabel: Record<string, string> = {
   "auth.2fa_reset": "ha azzerato la verifica in due passaggi",
   "checklist.saved": "ha salvato un modello di checklist",
   "checklist.deleted": "ha eliminato un modello di checklist",
+  "custom_field.saved": "ha salvato un campo personalizzato",
+  "custom_field.deleted": "ha eliminato un campo personalizzato",
+  "sla_plan.saved": "ha salvato un piano SLA",
+  "sla_plan.deleted": "ha eliminato un piano SLA",
 };
 
 function Audit() {

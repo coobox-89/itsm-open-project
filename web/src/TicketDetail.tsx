@@ -110,7 +110,7 @@ export function TicketDetail({ id }: { id: string }) {
               </p>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-5">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5 lg:shrink-0">
             {staff && <FollowButton ticketId={t.id} followers={t.followers ?? []} me={session?.user.name ?? ""} onChange={(followers) => setT({ ...t, followers })} />}
             {staff && !t.mergedInto && <MacroMenu ticket={t} onApply={run} />}
             <Ring value={slaPct} color={slaColor[t.sla.state]} size={96} stroke={9}>
@@ -131,8 +131,8 @@ export function TicketDetail({ id }: { id: string }) {
 
       {staff && <PresenceBar viewers={viewers} />}
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_22rem]">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-5">
           <Card className="p-6">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">Descrizione</h2>
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
@@ -280,6 +280,11 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </dl>
             {t.sla.dueAt && t.sla.state !== "met" && <p className="mt-3 text-xs text-slate-500">Scadenza {formatDate(t.sla.dueAt)}, orario lavorativo e festività escluse.</p>}
+            {t.slaPlan && (
+              <p className="mt-2 text-xs text-slate-500" aria-label="Piano SLA">
+                Calendario del contratto: <b className="text-ink-900">{t.slaPlan}</b> ({t.organization})
+              </p>
+            )}
             {t.status === "pending" && <p className="mt-2 text-xs font-semibold text-slate-500">Orologio fermo: {stage?.label.toLowerCase() ?? "in attesa"}.</p>}
           </Card>
 

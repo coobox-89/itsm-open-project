@@ -1793,6 +1793,111 @@ paths:
             text/csv:
               schema: { type: string }
         "422": { $ref: "#/components/responses/Error" }
+  /reports/tickets:
+    get:
+      summary: Ticket di un periodo per team, assegnatario, azienda, categoria o tipo; format=csv lo scarica
+      operationId: ticketReport
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Dal primo del mese se manca }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Fino a oggi se manca }
+        - { name: by, in: query, schema: { type: string, enum: [team, assignee, organization, category, type] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: Righe del report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ReportRow" } }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  by: { type: string }
+            text/csv:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/Error" }
+  /alarms:
+    post:
+      summary: Allarme da un sistema di monitoraggio; apre un incident, le ripetizioni aggiungono una nota, il rientro lo risolve
+      operationId: raiseAlarm
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Alarm" } } } }
+      responses:
+        "200":
+          description: Cosa ha fatto ogni allarme
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action: { type: string, enum: [opened, repeated, recovered, ignored] }
+                        ticketId: { type: string }
+                        ticketKey: { type: string }
+                        resolved: { type: boolean }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/custom-fields:
+    get:
+      summary: Campi personalizzati dei ticket (admin)
+      operationId: listCustomFields
+      responses:
+        "200": { description: Campi, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/CustomField" } }, kinds: { type: array, items: { type: string } } } } } } }
+    post:
+      summary: Crea un campo personalizzato (admin)
+      operationId: createCustomField
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/custom-fields/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un campo personalizzato; la chiave non cambia (admin)
+      operationId: updateCustomField
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un campo dai moduli; i valori già scritti restano (admin)
+      operationId: deleteCustomField
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/sla-plans:
+    get:
+      summary: Piani SLA per contratto con le aziende collegate (admin)
+      operationId: listSLAPlans
+      responses:
+        "200": { description: Piani, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/SLAPlan" } } } } } } }
+    post:
+      summary: Crea un piano SLA e collega le sue aziende (admin)
+      operationId: createSLAPlan
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/sla-plans/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un piano SLA (admin)
+      operationId: updateSLAPlan
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un piano; le sue aziende tornano al calendario generale (admin)
+      operationId: deleteSLAPlan
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
   /admin/people/{id}/export:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2506,8 +2611,9 @@ components:
         swarm: { type: array, items: { type: string }, description: Esperti nello sciame oltre all'owner }
         fields: { type: object, additionalProperties: { type: string }, description: Campi ITIL del ticket }
         organization: { type: string, description: Azienda cliente }
+        slaPlan: { type: string, description: Piano SLA del contratto dell'azienda, quando lo SLA segue il suo calendario }
         tags: { type: array, items: { type: string }, description: Non mostrati al richiedente }
-        channel: { type: string, enum: [web, email], description: Da dove è arrivato il ticket }
+        channel: { type: string, enum: [web, email, event], description: Da dove è arrivato il ticket (event è un allarme del monitoraggio) }
         mergedInto: { type: string, description: Codice del ticket in cui questo duplicato è stato unito }
         links: { type: array, items: { $ref: "#/components/schemas/TicketLink" }, description: Solo nel dettaglio e solo per gli agenti }
         attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" }, description: File del ticket non legati a un messaggio }
@@ -2536,7 +2642,7 @@ components:
               author: { type: string }
               kind: { type: string, enum: [reply, note] }
               body: { type: string }
-              channel: { type: string, enum: [web, email] }
+              channel: { type: string, enum: [web, email, event] }
               attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" } }
               createdAt: { type: string, format: date-time }
     TicketPage:
@@ -2565,6 +2671,8 @@ components:
         type: { type: string, enum: ["", incident, request, problem, change] }
         q: { type: string, maxLength: 200 }
         sort: { type: string, enum: [recent, oldest, updated, priority] }
+        shared: { type: boolean, description: Visibile a tutto il service desk (solo agenti) }
+        mine: { type: boolean, readOnly: true, description: Vista della persona, che la può eliminare }
         createdAt: { type: string, format: date-time, readOnly: true }
     SLA:
       type: object
@@ -2748,6 +2856,7 @@ components:
         active: { type: boolean }
         people: { type: integer, readOnly: true }
         open: { type: integer, readOnly: true, description: Ticket aperti }
+        slaPlan: { type: string, readOnly: true, description: Piano SLA del contratto; si assegna dal piano }
     OrganizationList:
       type: object
       properties:
@@ -2865,6 +2974,66 @@ components:
         items: { type: array, items: { type: string, maxLength: 300 }, maxItems: 100 }
         auto: { type: boolean, description: Aggiunto da solo ai nuovi ticket del tipo e della categoria }
         updatedAt: { type: string, format: date-time, readOnly: true }
+    CustomField:
+      type: object
+      required: [label, kind]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        key: { type: string, pattern: "^x_[a-z0-9_]{1,40}$", description: Chiave nei campi del ticket; ricavata dal nome se manca e mai cambiata }
+        label: { type: string, maxLength: 80 }
+        kind: { type: string, enum: [text, textarea, select, bool, number, date] }
+        help: { type: string, maxLength: 200 }
+        options: { type: array, items: { type: object, properties: { value: { type: string }, label: { type: string } } } }
+        ticketTypes: { type: array, items: { type: string, enum: [incident, request, problem, change] }, description: Vuoto per tutti i tipi }
+        position: { type: integer }
+        active: { type: boolean }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    SLAPlan:
+      type: object
+      required: [name, hours, targets]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 80 }
+        contract: { type: string, maxLength: 120, description: Riferimento al contratto }
+        hours:
+          type: object
+          properties:
+            timezone: { type: string }
+            start: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            end: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            workdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+            nationalHolidays: { type: boolean }
+        targets:
+          type: object
+          description: Obiettivi di risoluzione in minuti lavorativi
+          properties: { p1: { type: integer }, p2: { type: integer }, p3: { type: integer }, p4: { type: integer } }
+        closedDates: { type: array, items: { type: string, format: date }, description: Giorni di chiusura del contratto }
+        validUntil: { type: string, description: Scadenza (AAAA-MM-GG); dopo vale il calendario generale }
+        organizations: { type: array, items: { type: string }, description: Aziende sul piano }
+    ReportRow:
+      type: object
+      properties:
+        group: { type: string }
+        opened: { type: integer }
+        resolved: { type: integer }
+        open: { type: integer, description: Ancora aperti oggi }
+        breached: { type: integer, description: Usciti dallo SLA nel periodo }
+        avgHours: { type: number, description: Ore medie dall'apertura alla risoluzione }
+        minutes: { type: integer, description: Tempo lavorato nel periodo }
+    Alarm:
+      type: object
+      required: [title]
+      properties:
+        key: { type: string, description: Stesso problema, stessa chiave; ricavata da origine, CI e titolo se manca }
+        state: { type: string, enum: [firing, resolved] }
+        title: { type: string, maxLength: 250 }
+        description: { type: string }
+        severity: { type: string, enum: [critical, warning, info] }
+        service: { type: string }
+        ci: { type: string }
+        source: { type: string, description: Il sistema di monitoraggio }
+        status: { type: string, description: Formato Alertmanager }
+        alerts: { type: array, items: { type: object }, description: Formato Alertmanager (labels e annotations) }
     TimeEntry:
       type: object
       properties:

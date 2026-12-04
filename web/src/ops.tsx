@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Clock, Copy, Download, KeyRound, Loader2, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
-import { api, auth, formatWork, type TimeEntry, type TimeRow } from "./api";
+import { api, auth, formatWork, type ReportBy, type ReportRow, type TimeEntry, type TimeRow } from "./api";
 import { useStore } from "./store";
 import { Button, Card, inputClass, stagger } from "./ui";
 
@@ -242,6 +242,141 @@ export function TimeReport() {
                     <td className="px-4 py-2.5 text-slate-600">{r.person}</td>
                     <td className="tabular px-4 py-2.5 text-right font-semibold">{formatWork(r.minutes)}</td>
                     <td className="tabular px-4 py-2.5 text-right text-slate-600">{formatWork(r.billable)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+const groupings: { id: ReportBy; label: string; head: string }[] = [
+  { id: "team", label: "Team", head: "Team" },
+  { id: "assignee", label: "Persona", head: "Assegnatario" },
+  { id: "organization", label: "Azienda", head: "Azienda" },
+  { id: "category", label: "Categoria", head: "Categoria" },
+  { id: "type", label: "Tipo", head: "Tipo" },
+];
+const typeLabel: Record<string, string> = { incident: "Incident", request: "Service request", problem: "Problem", change: "Change" };
+
+/** The team report: tickets of a period by team, person, company,
+ * category or type. */
+export function TicketReport() {
+  const { toast } = useStore();
+  const [q, setQ] = useState<{ from: string; to: string; by: ReportBy }>({ from: monthStart(), to: today(), by: "team" });
+  const [rows, setRows] = useState<ReportRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = (next = q) => {
+    setBusy(true);
+    api
+      .ticketReport(next)
+      .then((r) => setRows(r.items))
+      .catch((e) => toast((e as Error).message, "error"))
+      .finally(() => setBusy(false));
+  };
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const head = groupings.find((g) => g.id === q.by)!.head;
+  const sum = (k: keyof ReportRow) => (rows ?? []).reduce((a, r) => a + (r[k] as number), 0);
+  const max = Math.max(1, ...(rows ?? []).map((r) => r.opened + r.open));
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight">Report del service desk</h1>
+        <p className="mt-1 text-sm text-slate-500">Ticket aperti, risolti, ancora aperti e fuori SLA nel periodo, con il tempo lavorato. Il CSV si apre in Excel.</p>
+      </div>
+      <Card className="p-4">
+        <form
+          className="grid gap-3 sm:grid-cols-[repeat(2,minmax(0,1fr))_auto_auto] sm:items-end"
+          onSubmit={(e) => {
+            e.preventDefault();
+            load();
+          }}
+        >
+          <label className="text-xs font-semibold text-slate-500">
+            Dal
+            <input type="date" value={q.from} onChange={(e) => setQ({ ...q, from: e.target.value })} className={`${inputClass} mt-1`} />
+          </label>
+          <label className="text-xs font-semibold text-slate-500">
+            Al
+            <input type="date" value={q.to} onChange={(e) => setQ({ ...q, to: e.target.value })} className={`${inputClass} mt-1`} />
+          </label>
+          <Button type="submit" disabled={busy}>
+            {busy && <Loader2 size={15} className="animate-spin" />} Aggiorna
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => api.ticketReportCSV(q).catch((e) => toast((e as Error).message, "error"))}>
+            <Download size={15} /> CSV
+          </Button>
+        </form>
+        <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Raggruppa per">
+          {groupings.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              aria-pressed={q.by === g.id}
+              onClick={() => {
+                const next = { ...q, by: g.id };
+                setQ(next);
+                load(next);
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition ${q.by === g.id ? "bg-ink-950 text-white ring-ink-950" : "bg-white text-slate-600 ring-line hover:text-ink-900"}`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+      </Card>
+      {rows && (
+        <div className="grid gap-4 sm:grid-cols-4">
+          {(
+            [
+              ["Aperti", sum("opened"), ""],
+              ["Risolti", sum("resolved"), "text-ok"],
+              ["Ancora aperti", sum("open"), "text-flare-600"],
+              ["Fuori SLA", sum("breached"), "text-breach"],
+            ] as const
+          ).map(([l, v, c]) => (
+            <Card key={l} className="p-5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">{l}</p>
+              <p className={`tabular mt-1 text-2xl font-extrabold ${c}`}>{v}</p>
+            </Card>
+          ))}
+        </div>
+      )}
+      {rows && (
+        <Card className="overflow-x-auto">
+          {rows.length === 0 ? (
+            <p className="p-6 text-sm text-slate-500">Nessun ticket nel periodo.</p>
+          ) : (
+            <table className="w-full text-sm" aria-label="Ticket per gruppo">
+              <thead className="text-left text-xs uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">{head}</th>
+                  <th className="px-4 py-3 text-right">Aperti</th>
+                  <th className="px-4 py-3 text-right">Risolti</th>
+                  <th className="px-4 py-3 text-right">Ancora aperti</th>
+                  <th className="px-4 py-3 text-right">Fuori SLA</th>
+                  <th className="px-4 py-3 text-right">Risoluzione media</th>
+                  <th className="px-4 py-3 text-right">Tempo lavorato</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={r.group} className="animate-rise border-t border-line" style={stagger(i, 20)}>
+                    <td className="px-4 py-2.5">
+                      <p className="font-semibold">{(q.by === "type" ? typeLabel[r.group] : r.group) || <span className="text-slate-400">Nessuno</span>}</p>
+                      <div className="mt-1 h-1 w-full max-w-48 overflow-hidden rounded-full bg-canvas">
+                        <div className="h-full rounded-full bg-volt-500" style={{ width: `${((r.opened + r.open) / max) * 100}%` }} />
+                      </div>
+                    </td>
+                    <td className="tabular px-4 py-2.5 text-right font-semibold">{r.opened}</td>
+                    <td className="tabular px-4 py-2.5 text-right">{r.resolved}</td>
+                    <td className="tabular px-4 py-2.5 text-right">{r.open}</td>
+                    <td className={`tabular px-4 py-2.5 text-right ${r.breached ? "font-bold text-breach" : "text-slate-400"}`}>{r.breached}</td>
+                    <td className="tabular px-4 py-2.5 text-right text-slate-600">{r.resolved ? `${r.avgHours.toLocaleString("it-IT")} h` : "—"}</td>
+                    <td className="tabular px-4 py-2.5 text-right text-slate-600">{r.minutes ? formatWork(r.minutes) : "—"}</td>
                   </tr>
                 ))}
               </tbody>

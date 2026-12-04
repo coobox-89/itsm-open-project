@@ -144,7 +144,15 @@ func run(cmd string) error {
 			return ticket.Config{}, err
 		}
 		w, th := st.Weights()
-		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow}, nil
+		plans, err := adm.PlansByOrganization(ctx, tenantID, time.Now())
+		if err != nil {
+			return ticket.Config{}, err
+		}
+		cfg := ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow, Plans: map[string]ticket.Plan{}}
+		for org, p := range plans {
+			cfg.Plans[org] = ticket.Plan{Name: p.Name, Calendar: p.Calendar(), Policy: p.Policy()}
+		}
+		return cfg, nil
 	}
 	auto := newAutomations(pool, svc)
 	hooks := &webhook.Service{Pool: pool, Secrets: adm.Secrets, Async: func(f func()) { go f() },

@@ -82,8 +82,10 @@ export interface Ticket {
   history: { status: Status; stage?: string; label?: string; at: string }[];
   comments?: Comment[];
   organization: string;
+  /** The SLA plan of the company's contract, when the SLA follows it. */
+  slaPlan?: string;
   tags: string[];
-  channel: "web" | "email";
+  channel: "web" | "email" | "event";
   mergedInto?: string;
   links?: TicketLink[];
   attachments?: Attachment[];
@@ -108,7 +110,7 @@ export interface Comment {
   kind: "reply" | "note";
   body: string;
   createdAt: string;
-  channel?: "web" | "email";
+  channel?: "web" | "email" | "event";
   attachments?: Attachment[];
 }
 
@@ -142,6 +144,46 @@ export interface Organization {
   active: boolean;
   people: number;
   open: number;
+  /** The SLA plan of the company's contract, set from the plan. */
+  slaPlan?: string;
+}
+
+export type CustomKind = "text" | "textarea" | "select" | "bool" | "number" | "date";
+
+export interface CustomField {
+  id: string;
+  key: string;
+  label: string;
+  kind: CustomKind;
+  help: string;
+  options: { value: string; label: string }[];
+  ticketTypes: TicketType[];
+  position: number;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface SLAPlan {
+  id: string;
+  name: string;
+  contract: string;
+  hours: Settings["hours"];
+  targets: Settings["sla"];
+  closedDates: string[];
+  validUntil: string;
+  organizations: string[];
+}
+
+export type ReportBy = "team" | "assignee" | "organization" | "category" | "type";
+
+export interface ReportRow {
+  group: string;
+  opened: number;
+  resolved: number;
+  open: number;
+  breached: number;
+  avgHours: number;
+  minutes: number;
 }
 
 export interface CannedResponse {
@@ -611,6 +653,10 @@ export interface SavedView {
   type: TicketType | "";
   q: string;
   sort: ListSort;
+  /** Shown to the whole service desk. */
+  shared?: boolean;
+  /** The person's own view, which they can delete. */
+  mine?: boolean;
   createdAt: string;
 }
 
@@ -789,7 +835,7 @@ export const api = {
   list: () => call<TicketPage>("GET", "/tickets?view=all&limit=200").then((r) => r.items),
   page: (q: ListQuery) => call<TicketPage>("GET", `/tickets?${qs(q)}`),
   views: () => call<Items<SavedView>>("GET", "/views").then((r) => r.items),
-  saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
+  saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort" | "shared">) => call<SavedView>("POST", "/views", v),
   deleteView: (id: string) => call<void>("DELETE", `/views/${id}`),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
   create: (t: {
@@ -885,6 +931,16 @@ export const api = {
   timeReport: (q: { from?: string; to?: string; org?: string; person?: string }) =>
     call<{ items: TimeRow[]; from: string; to: string; total: number; billable: number }>("GET", `/reports/time?${qs(q as ListQuery)}`),
   timeReportCSV: (q: { from?: string; to?: string; org?: string; person?: string }) => download(`/reports/time?${qs({ ...q, format: "csv" } as ListQuery)}`),
+  ticketReport: (q: { from?: string; to?: string; by: ReportBy }) =>
+    call<{ items: ReportRow[]; from: string; to: string; by: ReportBy }>("GET", `/reports/tickets?${qs(q as unknown as ListQuery)}`),
+  ticketReportCSV: (q: { from?: string; to?: string; by: ReportBy }) => download(`/reports/tickets?${qs({ ...q, format: "csv" } as unknown as ListQuery)}`),
+  customFields: () => call<Items<CustomField>>("GET", "/admin/custom-fields").then((r) => r.items),
+  saveCustomField: (c: Omit<CustomField, "id" | "updatedAt">, id?: string) =>
+    id ? call<CustomField>("PUT", `/admin/custom-fields/${id}`, c) : call<CustomField>("POST", "/admin/custom-fields", c),
+  deleteCustomField: (id: string) => call<void>("DELETE", `/admin/custom-fields/${id}`),
+  slaPlans: () => call<Items<SLAPlan>>("GET", "/admin/sla-plans").then((r) => r.items),
+  saveSLAPlan: (p: Omit<SLAPlan, "id">, id?: string) => (id ? call<SLAPlan>("PUT", `/admin/sla-plans/${id}`, p) : call<SLAPlan>("POST", "/admin/sla-plans", p)),
+  deleteSLAPlan: (id: string) => call<void>("DELETE", `/admin/sla-plans/${id}`),
   webhooks: () => call<{ items: Webhook[]; events: string[]; encryption: boolean }>("GET", "/admin/webhooks"),
   saveWebhook: (h: Pick<Webhook, "name" | "url" | "events" | "active">, id?: string) =>
     id ? call<Webhook>("PUT", `/admin/webhooks/${id}`, h) : call<Webhook>("POST", "/admin/webhooks", h),

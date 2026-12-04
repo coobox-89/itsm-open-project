@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Boxes, CheckCircle2, Clock, HardDrive, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
+import { BarChart3, BookOpen, Boxes, CheckCircle2, Clock, HardDrive, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Ticket as TicketIcon, X, XCircle, type LucideIcon } from "lucide-react";
 import { Admin } from "./Admin";
 import { Assets } from "./Assets";
 import { Cmdb } from "./Cmdb";
@@ -9,7 +9,7 @@ import { auth, signOut, type AuthSession, type Role, type Workspace } from "./ap
 import { Dashboard } from "./Dashboard";
 import { go } from "./nav";
 import { NewTicket } from "./NewTicket";
-import { Account, TimeReport } from "./ops";
+import { Account, TicketReport, TimeReport } from "./ops";
 import { SearchPalette } from "./Search";
 import { TicketDetail } from "./TicketDetail";
 import { TicketList } from "./TicketList";
@@ -27,6 +27,7 @@ type View =
   | { name: "assets"; sub: string }
   | { name: "kb"; sub: string }
   | { name: "time" }
+  | { name: "report" }
   | { name: "account" };
 
 function viewFromHash(): View {
@@ -40,6 +41,7 @@ function viewFromHash(): View {
   if (h === "asset" || h.startsWith("asset/") || h.startsWith("asset?")) return { name: "assets", sub: h.replace(/^asset\/?/, "") };
   if (h === "kb" || h.startsWith("kb/") || h.startsWith("kb?")) return { name: "kb", sub: h.replace(/^kb\/?/, "") };
   if (h === "tempo") return { name: "time" };
+  if (h === "report") return { name: "report" };
   if (h === "account") return { name: "account" };
   return { name: "dashboard" };
 }
@@ -76,6 +78,7 @@ const manage: { label: string; icon: LucideIcon; hash: string; match: View["name
   { label: "CMDB", icon: Boxes, hash: "/cmdb", match: "cmdb", staff: true },
   { label: "Asset", icon: HardDrive, hash: "/asset", match: "assets", staff: true },
   { label: "Tempo lavorato", icon: Clock, hash: "/tempo", match: "time", staff: true },
+  { label: "Report", icon: BarChart3, hash: "/report", match: "report", staff: true },
 ];
 
 const roleLabel: Record<Role, string> = { admin: "Amministratore", agent: "Agente", requester: "Richiedente" };
@@ -301,6 +304,7 @@ export default function App({ onSwitched }: { onSwitched: (s: AuthSession) => vo
           {view.name === "approvals" && <MyApprovals toast={toast} />}
           {view.name === "kb" && <Knowledge sub={view.sub} />}
           {view.name === "time" && (session?.user.role === "requester" ? <StaffOnly /> : <TimeReport />)}
+          {view.name === "report" && (session?.user.role === "requester" ? <StaffOnly /> : <TicketReport />)}
           {view.name === "account" && <Account />}
           {view.name === "cmdb" && (session?.user.role === "requester" ? <StaffOnly /> : <Cmdb sub={view.sub} />)}
           {view.name === "assets" && (session?.user.role === "requester" ? <StaffOnly /> : <Assets sub={view.sub} />)}
