@@ -310,3 +310,63 @@ func TestConditionsAndFailures(t *testing.T) {
 		t.Fatal("invalid enabled workflow accepted")
 	}
 }
+
+// A workflow that asks an approval the process of the ticket already asked
+// follows that answer: one email to the approver, one decision, both go on.
+func TestWorkflowFollowsProcessApproval(t *testing.T) {
+	pool, svc, auto, tenant := setup(t)
+	ctx := context.Background()
+	mailer := &fakeMail{}
+	auto.Mailer = mailer
+	err := db.InTenant(ctx, pool, tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO people (tenant_id, name, email, role) VALUES ($1, 'Giulia Ferri', 'giulia.ferri@example.com', 'admin')`, tenant)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := automation.AssetRequest("Giulia Ferri", "giulia.ferri@example.com", "Postazioni di lavoro")
+	if _, err := auto.Save(ctx, tenant, "admin", automation.Automation{Name: tpl.Name, Enabled: true, Graph: tpl.Graph}); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := svc.Create(ctx, tenant, "Anna Rossi", ticket.CreateInput{Type: "request", Title: "Portatile", Requester: "Anna Rossi",
+		Category: "Postazioni di lavoro", Fields: map[string]string{"catalogItem": "hardware"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, m := range mailer.sent {
+		if strings.HasPrefix(m, "giulia.ferri@example.com|Approvazione richiesta") {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("approval emails = %d, want 1: %v", asked, mailer.sent)
+	}
+	pending, _ := auto.Approvals(ctx, tenant, "giulia.ferri@example.com")
+	if len(pending) != 1 {
+		t.Fatalf("approvals to answer = %d, want 1", len(pending))
+	}
+	if _, err := auto.DecideAsUser(ctx, tenant, pending[0].ID, "giulia.ferri@example.com", "Giulia Ferri", automation.Decision{Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := svc.Get(ctx, tenant, tk.ID)
+	if got.Stage != "triage" {
+		t.Fatalf("stage = %q, want triage", got.Stage)
+	}
+	runs, _ := auto.Runs(ctx, tenant, "", tk.ID, 10)
+	for _, r := range runs {
+		if r.Status == "waiting" {
+			t.Fatalf("run still waiting: %+v", r)
+		}
+	}
+	outcome := 0
+	for _, m := range mailer.sent {
+		if strings.HasPrefix(m, "anna.rossi@example.com|"+tk.Key+" approvata|") {
+			outcome++
+		}
+	}
+	if outcome != 1 {
+		t.Fatalf("outcome emails = %d, want 1: %v", outcome, mailer.sent)
+	}
+}

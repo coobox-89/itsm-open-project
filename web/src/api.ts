@@ -150,7 +150,11 @@ export interface Person {
   team: string;
   skills: string[];
   active: boolean;
+  manager: string;
   open: number;
+  /** Administrators only: whether the person can sign in. */
+  access?: "active" | "invited" | "none";
+  lastLoginAt?: string;
 }
 
 export interface Settings {
@@ -160,6 +164,7 @@ export interface Settings {
   xla: { csat: number; ces: number; sentiment: number; reopenPenalty: number; good: number; warning: number };
   assistant: { enabled: boolean; redaction: boolean; humanReview: boolean; suggestOnNew: boolean };
   workflow: WorkflowMode;
+  notifications?: { muteRequester: boolean; muteAgents: boolean };
   updatedAt?: string;
 }
 
@@ -476,7 +481,7 @@ function qs(q: ListQuery) {
   return p.toString();
 }
 type CategoryInput = Pick<Category, "name" | "description" | "color" | "active">;
-type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active">;
+type PersonInput = Pick<Person, "name" | "email" | "role" | "team" | "skills" | "active" | "manager">;
 
 export const auth = {
   options: () => call<AuthOptions>("GET", "/auth/providers"),
@@ -486,10 +491,34 @@ export const auth = {
   me: () => call<Me>("GET", "/auth/me"),
   logout: () => call<void>("POST", "/auth/logout"),
   switchTo: (tenantId: string) => call<AuthSession>("POST", "/auth/switch", { tenantId }),
+  forgot: (email: string) => call<{ status: string }>("POST", "/auth/password/forgot", { email }),
+  passwordLink: (token: string) => call<{ email: string; name: string; purpose: "invite" | "reset" }>("GET", `/auth/password/${encodeURIComponent(token)}`),
+  setPassword: (token: string, password: string) => call<AuthSession>("POST", `/auth/password/${encodeURIComponent(token)}`, { password }),
 };
+
+export interface CountBy {
+  name: string;
+  count: number;
+}
+
+export interface Stats {
+  open: number;
+  done: number;
+  ok: number;
+  atRisk: number;
+  breached: number;
+  paused: number;
+  compliance: number | null;
+  xla: number | null;
+  byCategory: CountBy[];
+  byAssignee: CountBy[];
+  byType: Record<string, number>;
+  urgent: Ticket[];
+}
 
 export const api = {
   session: () => call<Session>("GET", "/session"),
+  stats: () => call<Stats>("GET", "/stats"),
   list: () => call<TicketPage>("GET", "/tickets?view=all&limit=200").then((r) => r.items),
   page: (q: ListQuery) => call<TicketPage>("GET", `/tickets?${qs(q)}`),
   views: () => call<Items<SavedView>>("GET", "/views").then((r) => r.items),
@@ -536,6 +565,7 @@ export const api = {
   saveCategory: (c: CategoryInput, id?: string) =>
     id ? call<Category>("PUT", `/admin/categories/${id}`, c) : call<Category>("POST", "/admin/categories", c),
   deleteCategory: (id: string) => call<void>("DELETE", `/admin/categories/${id}`),
+  invitePerson: (id: string) => call<{ link: string; email: string; delivery: string }>("POST", `/admin/people/${id}/invite`),
   savePerson: (p: PersonInput, id?: string) => (id ? call<Person>("PUT", `/admin/people/${id}`, p) : call<Person>("POST", "/admin/people", p)),
   audit: () => call<Items<AuditEvent>>("GET", "/admin/audit?limit=80").then((r) => r.items),
   system: () => call<SystemInfo>("GET", "/admin/system"),

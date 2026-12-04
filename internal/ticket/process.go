@@ -134,7 +134,7 @@ func pinvalid(n PNode, format string, args ...any) error {
 
 func validPerson(v string) bool {
 	switch {
-	case v == "requester" || v == "assignee" || v == "admin":
+	case v == "requester" || v == "assignee" || v == "admin" || v == "manager":
 		return true
 	case strings.HasPrefix(v, "field:"):
 		return true

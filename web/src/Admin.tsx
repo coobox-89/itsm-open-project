@@ -185,7 +185,21 @@ function General({ s, set }: Edit) {
         </label>
         {s.updatedAt && <p className="mt-3 text-xs text-slate-500">Ultima modifica: {formatDate(s.updatedAt)}</p>}
       </Section>
-      <Section title="Installazione" i={1}>
+      <Section title="Comunicazioni automatiche" hint="Messaggi che Alveo manda da solo, senza workflow: i workflow si aggiungono a questi." i={1}>
+        <Toggle
+          on={!s.notifications?.muteRequester}
+          onChange={(v) => set({ ...s, notifications: { muteAgents: !!s.notifications?.muteAgents, muteRequester: !v } })}
+          label="Email ai richiedenti"
+          hint="Conferma di ricezione, ogni risposta pubblica del service desk e la risoluzione con il link al questionario."
+        />
+        <Toggle
+          on={!s.notifications?.muteAgents}
+          onChange={(v) => set({ ...s, notifications: { muteRequester: !!s.notifications?.muteRequester, muteAgents: !v } })}
+          label="Email agli agenti"
+          hint="Ticket assegnati, risposte dei richiedenti e SLA scaduti. Le notifiche nella campanella restano sempre attive."
+        />
+      </Section>
+      <Section title="Installazione" i={2}>
         <dl className="grid gap-3 sm:grid-cols-3">
           {[
             ["Versione", sys?.version ?? "…"],
@@ -297,7 +311,7 @@ function Outbox() {
       title="Posta in uscita"
       hint={
         data && !data.smtp
-          ? "Nessun server SMTP configurato: le email dei workflow restano qui, leggibili, e non escono. Imposta ITSM_SMTP_HOST per inviarle davvero."
+          ? "Invio email non configurato: le email restano qui, leggibili, e non escono. Imposta ITSM_MAIL_API_KEY (Brevo o Resend) oppure ITSM_SMTP_HOST per inviarle davvero."
           : "Le email inviate dai workflow, con l'esito della consegna."
       }
     >
@@ -721,6 +735,18 @@ const roleTone: Record<Role, string> = {
 function People() {
   const { people, refreshMeta, toast } = useStore();
   const [edit, setEdit] = useState<(Partial<Person> & { skillsText?: string }) | null>(null);
+  const [invite, setInvite] = useState<{ name: string; link: string; delivery: string } | null>(null);
+
+  const sendInvite = async (p: Person) => {
+    try {
+      const r = await api.invitePerson(p.id);
+      setInvite({ name: p.name, link: r.link, delivery: r.delivery });
+      toast(`Invito per ${p.name}: ${r.delivery}`);
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
 
   const save = async () => {
     if (!edit) return;
@@ -733,6 +759,7 @@ function People() {
           team: edit.team ?? "",
           skills: (edit.skillsText ?? edit.skills?.join(", ") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
           active: edit.active ?? true,
+          manager: edit.manager ?? "",
         },
         edit.id,
       );
@@ -745,7 +772,18 @@ function People() {
   };
 
   return (
-    <Section title="Persone e ruoli" hint="Agenti e amministratori lavorano i ticket; i richiedenti li aprono dal portale.">
+    <Section title="Persone e ruoli" hint="Chi è in rubrica ed è attivo entra in Alveo con il suo ruolo: agenti e amministratori lavorano i ticket, i richiedenti li aprono dal portale. Disattivare una persona le toglie subito l'accesso.">
+      {invite && (
+        <div className="mb-4 rounded-2xl bg-volt-50 p-4 text-sm ring-1 ring-volt-100" role="status">
+          <p className="font-bold">Invito per {invite.name}</p>
+          <p className="mt-1 text-slate-600">Email {invite.delivery}. Il link vale 7 giorni; se serve puoi anche consegnarlo tu:</p>
+          <div className="mt-2 flex gap-2">
+            <input readOnly className={`${inputClass} font-mono text-xs`} value={invite.link} onFocus={(e) => e.target.select()} aria-label="Link di invito" />
+            <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(invite.link); toast("Link copiato"); }}>Copia</Button>
+            <Button variant="ghost" onClick={() => setInvite(null)}>Chiudi</Button>
+          </div>
+        </div>
+      )}
       <div className="mb-4 flex justify-end">
         <Button onClick={() => setEdit({ role: "agent", active: true })}>
           <Plus size={16} /> Aggiungi persona
@@ -773,8 +811,23 @@ function People() {
               <option value="requester">Richiedente</option>
             </select>
           </label>
+          <label className="text-sm font-semibold">
+            Responsabile
+            <select className={`${inputClass} mt-1.5`} value={edit.manager ?? ""} onChange={(e) => setEdit({ ...edit, manager: e.target.value })}>
+              <option value="">— nessuno: approva il primo amministratore</option>
+              {people
+                .filter((p) => p.active && p.id !== edit.id)
+                .map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name}
+                    {p.team ? ` · ${p.team}` : ""}
+                  </option>
+                ))}
+            </select>
+            <span className="mt-1 block text-xs font-normal text-slate-400">Approva le richieste di questa persona nei processi.</span>
+          </label>
           <div className="sm:col-span-2">
-            <Toggle on={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Account attivo" hint="Le persone disattivate non compaiono tra gli assegnatari." />
+            <Toggle on={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Account attivo" hint="Una persona attiva entra in Alveo con il suo ruolo; disattivarla le toglie l'accesso e la toglie dagli assegnatari." />
           </div>
           <label className="text-sm font-semibold sm:col-span-2">
             Competenze (separate da virgola)
@@ -799,6 +852,7 @@ function People() {
               <th className="px-6 py-2">Persona</th>
               <th className="py-2">Ruolo</th>
               <th className="py-2">Team e competenze</th>
+              <th className="py-2">Accesso</th>
               <th className="py-2 text-right">Aperti</th>
               <th className="px-6 py-2" />
             </tr>
@@ -828,6 +882,9 @@ function People() {
                     ))}
                   </div>
                 </td>
+                <td className="py-3">
+                  <AccessBadge p={p} onInvite={() => void sendInvite(p)} />
+                </td>
                 <td className="tabular py-3 text-right font-bold">{p.role === "requester" ? "–" : p.open}</td>
                 <td className="px-6 py-3 text-right">
                   <button className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900" aria-label="Modifica" onClick={() => setEdit(p)}>
@@ -843,12 +900,37 @@ function People() {
   );
 }
 
+function AccessBadge({ p, onInvite }: { p: Person; onInvite: () => void }) {
+  if (!p.active || p.access === "none") return <span className="text-xs text-slate-400">Nessun accesso</span>;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {p.access === "active" ? (
+        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+          Attivo{p.lastLoginAt ? ` · ${timeAgo(p.lastLoginAt)}` : ""}
+        </span>
+      ) : (
+        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">Da invitare</span>
+      )}
+      <button className="text-[11px] font-semibold text-volt-600 hover:underline" onClick={onInvite}>
+        {p.access === "active" ? "Reinvia link password" : "Invia invito"}
+      </button>
+    </div>
+  );
+}
+
 const actionLabel: Record<string, string> = {
   "ticket.created": "ha aperto un ticket",
   "ticket.updated": "ha aggiornato un ticket",
   "ai.decision": "ha deciso su un suggerimento AI",
   "xla.measured": "ha risposto al questionario",
   "sla.breached": "ha rilevato uno SLA scaduto",
+  "sla.at_risk": "ha segnalato uno SLA a rischio",
+  "approval.approved": "ha approvato una richiesta",
+  "approval.rejected": "ha respinto una richiesta",
+  "ticket.commented": "ha scritto su un ticket",
+  "automation.saved": "ha salvato un workflow",
+  "automation.deleted": "ha eliminato un workflow",
+  "process.saved": "ha salvato un processo",
   "settings.updated": "ha modificato la configurazione",
   "category.saved": "ha salvato una categoria",
   "category.deleted": "ha eliminato una categoria",

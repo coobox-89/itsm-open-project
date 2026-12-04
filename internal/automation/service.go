@@ -36,6 +36,8 @@ type Service struct {
 	Now       func() time.Time
 	// Async runs email delivery; nil delivers inline (tests).
 	Async func(func())
+	// Mutes, when set, says which built-in emails a tenant switched off.
+	Mutes func(ctx context.Context, tenantID string) Mutes
 }
 
 // Automation is a saved workflow.
@@ -253,6 +255,18 @@ func matches(trig Node, ev ticket.Event) bool {
 			return false
 		}
 	}
+	if ev.Kind == ticket.EventCommented {
+		// Only replies start workflows; "from" narrows to the requester or the service desk.
+		if ev.Comment == nil || ev.Comment.Kind != "reply" {
+			return false
+		}
+		switch d["from"] {
+		case "requester":
+			return ev.FromRequester
+		case "agent":
+			return !ev.FromRequester
+		}
+	}
 	return true
 }
 
@@ -270,6 +284,8 @@ type runState struct {
 	process   bool
 	lastNode  string
 	landError error
+	// actor is who asked the process to move the ticket.
+	actor string
 }
 
 func (s *Service) start(ctx context.Context, tenantID string, a Automation, t ticket.Ticket) error {
@@ -362,6 +378,17 @@ func (s *Service) exec(ctx context.Context, rs *runState, n Node) (branch string
 		return "no", false
 
 	case ApprovalNode:
+		// When the process of the ticket is already waiting for an
+		// approval, the workflow follows that answer instead of sending
+		// the approver a second request for the same ticket.
+		if who, err := s.followProcessApproval(ctx, rs, n, t); err != nil {
+			rs.add(s, n, false, err.Error())
+			return "", true
+		} else if who != "" {
+			rs.waiting = true
+			rs.add(s, n, true, "il processo ha già chiesto l'approvazione a "+who+": il workflow segue la sua risposta")
+			return "", true
+		}
 		if err := s.askApproval(ctx, rs, n, t); err != nil {
 			rs.add(s, n, false, err.Error())
 			return "", true
@@ -545,9 +572,27 @@ func (s *Service) sendEmail(ctx context.Context, tenantID, ticketID, to, subject
 		status = "queued"
 	}
 	var id string
+	var tid *string
+	if ticketID != "" {
+		tid = &ticketID
+	}
+	// The same message about the same ticket to the same person within a few
+	// minutes is sent once: a process and a workflow may say the same thing.
+	if tid != nil {
+		var dup bool
+		if err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbound_emails WHERE ticket_id = $1 AND lower(recipient) = lower($2)
+				AND subject = $3 AND body = $4 AND created_at > $5)`, ticketID, to, subject, body, s.now().Add(-5*time.Minute)).Scan(&dup)
+		}); err != nil {
+			return "", err
+		}
+		if dup {
+			return "già inviata poco fa", nil
+		}
+	}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO outbound_emails (tenant_id, ticket_id, recipient, subject, body, status, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, tenantID, ticketID, to, subject, body, status, s.now()).Scan(&id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, tenantID, tid, to, subject, body, status, s.now()).Scan(&id)
 	})
 	if err != nil || s.Mailer == nil {
 		return "nella posta in uscita", err
@@ -561,7 +606,8 @@ func (s *Service) sendEmail(ctx context.Context, tenantID, ticketID, to, subject
 			slog.Warn("email not sent", "to", to, "err", err)
 		}
 		_ = db.InTenant(bg, s.Pool, tenantID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(bg, `UPDATE outbound_emails SET status = $2, error = $3, sent_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1`, id, st, msg)
+			_, err := tx.Exec(bg, `UPDATE outbound_emails SET status = $2, error = $3, attempts = attempts + 1,
+				sent_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1`, id, st, msg)
 			return err
 		})
 	}
@@ -571,6 +617,56 @@ func (s *Service) sendEmail(ctx context.Context, tenantID, ticketID, to, subject
 	}
 	deliver()
 	return "inviata", nil
+}
+
+// RetryEmails delivers again, up to five times in two days, the emails that
+// failed, and the ones left queued by a restart.
+func (s *Service) RetryEmails(ctx context.Context, tenantID string) (int, error) {
+	if s.Mailer == nil {
+		return 0, nil
+	}
+	type msg struct{ id, to, subject, body string }
+	var list []msg
+	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, recipient, subject, body FROM outbound_emails
+			WHERE attempts < 5 AND created_at > $1 AND (status = 'failed' OR (status = 'queued' AND created_at < $2))
+			ORDER BY created_at LIMIT 50`, s.now().Add(-48*time.Hour), s.now().Add(-10*time.Minute))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m msg
+			if err := rows.Scan(&m.id, &m.to, &m.subject, &m.body); err != nil {
+				return err
+			}
+			list = append(list, m)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, m := range list {
+		st, txt := "sent", ""
+		if err := s.Mailer.Send(m.to, m.subject, m.body); err != nil {
+			st, txt = "failed", err.Error()
+		}
+		if err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE outbound_emails SET status = $2, error = $3, attempts = attempts + 1,
+				sent_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1`, m.id, st, txt)
+			return err
+		}); err != nil {
+			return 0, err
+		}
+	}
+	return len(list), nil
+}
+
+// SendEmail records a message of the platform (not tied to a ticket when
+// ticketID is empty) and delivers it like the emails of the workflows.
+func (s *Service) SendEmail(ctx context.Context, tenantID, ticketID, to, subject, body string) (string, error) {
+	return s.sendEmail(ctx, tenantID, ticketID, to, subject, body)
 }
 
 func newToken() (string, string, error) {

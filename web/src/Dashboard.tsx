@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { AlarmClock, ArrowRight, Flame, HeartHandshake, Inbox, Sparkles } from "lucide-react";
-import type { SLAState, Ticket } from "./api";
+import { useEffect, useState, type ReactNode } from "react";
+import { AlarmClock, ArrowRight, CircleHelp, Flame, HeartHandshake, Inbox, PackagePlus, Sparkles, Wrench } from "lucide-react";
+import { api, type SLAState, type Stats, type Ticket } from "./api";
 import { go } from "./nav";
 import { isOpen, useStore } from "./store";
 import { Avatar, Card, CountUp, PriorityPill, SLABar, slaColor, slaLabel, stagger, useMounted } from "./ui";
@@ -13,29 +13,35 @@ function greeting() {
 export function Dashboard() {
   const { tickets, session, categories, people } = useStore();
   const mounted = useMounted(80);
-  if (!tickets) return <Skeleton />;
+  const [stats, setStats] = useState<Stats | null>(null);
+  // The overview is computed by the server over every ticket; it follows
+  // the list refresh of the store.
+  useEffect(() => {
+    api.stats().then(setStats).catch(() => undefined);
+  }, [tickets]);
+  if (session?.user.role === "requester") return <RequesterHome />;
+  if (!stats) return <Skeleton />;
 
-  const open = tickets.filter(isOpen);
-  const atRisk = open.filter((t) => t.sla.state === "at_risk");
-  const breached = open.filter((t) => t.sla.state === "breached");
-  const scored = tickets.filter((t) => t.xla.score !== null);
-  const xlaAvg = scored.length ? scored.reduce((a, t) => a + (t.xla.score ?? 0), 0) / scored.length : 0;
-  const closed = tickets.filter((t) => !isOpen(t));
-  const met = closed.filter((t) => t.sla.state === "met").length;
-  const compliance = closed.length ? (met / closed.length) * 100 : 100;
-  const urgent = [...open].sort((a, b) => b.sla.percent - a.sla.percent).slice(0, 5);
-
-  const states: SLAState[] = ["ok", "at_risk", "breached", "paused"];
-  const byState = states.map((s) => ({ s, n: open.filter((t) => t.sla.state === s).length }));
-
-  const byCat = categories
-    .map((c) => ({ c, n: open.filter((t) => t.category === c.name).length }))
-    .filter((x) => x.n > 0)
-    .sort((a, b) => b.n - a.n);
+  const urgent = stats.urgent;
+  const compliance = stats.compliance ?? 100;
+  const xlaAvg = stats.xla ?? 0;
+  const attention = stats.atRisk + stats.breached;
+  const byState: { s: SLAState; n: number }[] = [
+    { s: "ok", n: stats.ok },
+    { s: "at_risk", n: stats.atRisk },
+    { s: "breached", n: stats.breached },
+    { s: "paused", n: stats.paused },
+  ];
+  const color = (name: string) => categories.find((c) => c.name === name)?.color ?? "#8a92b2";
+  const byCat = stats.byCategory.map((x) => ({ name: x.name, n: x.count, color: color(x.name) }));
   const maxCat = Math.max(1, ...byCat.map((x) => x.n));
 
-  const agents = people.filter((p) => p.role !== "requester" && p.active);
+  const agents = people
+    .filter((p) => p.role !== "requester" && p.active)
+    .map((p) => ({ ...p, open: stats.byAssignee.find((x) => x.name === p.name)?.count ?? 0 }))
+    .sort((a, b) => b.open - a.open || a.name.localeCompare(b.name));
   const maxLoad = Math.max(1, ...agents.map((a) => a.open));
+  const firstNew = tickets?.find((t) => t.status === "new");
 
   const first = session?.user.name.split(" ")[0] ?? "";
 
@@ -52,16 +58,16 @@ export function Dashboard() {
               {greeting()}, {first}
             </p>
             <h1 className="mt-1 max-w-xl text-3xl font-extrabold leading-tight tracking-tight [text-wrap:balance] sm:text-4xl">
-              {breached.length + atRisk.length > 0 ? (
+              {attention > 0 ? (
                 <>
-                  Hai <span className="text-gradient">{breached.length + atRisk.length} ticket</span> che chiedono attenzione adesso.
+                  Hai <span className="text-gradient">{attention} ticket</span> {attention === 1 ? "che chiede" : "che chiedono"} attenzione adesso.
                 </>
               ) : (
                 <>Tutto sotto controllo: nessuno SLA a rischio.</>
               )}
             </h1>
             <p className="mt-2 text-sm text-ink-300">
-              {open.length} aperti · {closed.length} risolti · SLA e XLA calcolati in tempo reale sull'orario lavorativo
+              {stats.open} aperti · {stats.done} risolti · SLA e XLA calcolati in tempo reale sull'orario lavorativo
             </p>
           </div>
           <div className="flex gap-2">
@@ -77,9 +83,9 @@ export function Dashboard() {
 
       {/* KPI */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Kpi i={0} icon={Inbox} label="Ticket aperti" value={open.length} tone="from-volt-500 to-[#7a5af8]" onClick={() => go("/ticket?f=open")} />
-        <Kpi i={1} icon={AlarmClock} label="SLA a rischio" value={atRisk.length} tone="from-[#f79009] to-flare-500" onClick={() => go("/ticket?f=at_risk")} />
-        <Kpi i={2} icon={Flame} label="SLA scaduti" value={breached.length} tone="from-flare-500 to-breach" pulse={breached.length > 0} onClick={() => go("/ticket?f=breached")} />
+        <Kpi i={0} icon={Inbox} label="Ticket aperti" value={stats.open} tone="from-volt-500 to-[#7a5af8]" onClick={() => go("/ticket?f=open")} />
+        <Kpi i={1} icon={AlarmClock} label="SLA a rischio" value={stats.atRisk} tone="from-[#f79009] to-flare-500" onClick={() => go("/ticket?f=at_risk")} />
+        <Kpi i={2} icon={Flame} label="SLA scaduti" value={stats.breached} tone="from-flare-500 to-breach" pulse={stats.breached > 0} onClick={() => go("/ticket?f=breached")} />
         <Kpi i={3} icon={HeartHandshake} label="Esperienza media (XLA)" value={xlaAvg} decimals={0} suffix="/100" tone="from-[#12b76a] to-[#06aed4]" />
       </div>
 
@@ -133,16 +139,16 @@ export function Dashboard() {
           <p className="mb-4 text-xs text-slate-500">Ticket aperti</p>
           <ul className="space-y-1">
             {byCat.map((x) => (
-              <li key={x.c.id}>
-                <a href={`#/ticket?f=q:${encodeURIComponent(x.c.name)}`} className="-mx-2 block rounded-xl p-2 transition hover:bg-canvas">
+              <li key={x.name}>
+                <a href={`#/ticket?f=q:${encodeURIComponent(x.name)}`} className="-mx-2 block rounded-xl p-2 transition hover:bg-canvas">
                 <div className="mb-1 flex justify-between text-sm">
-                  <span className="font-medium">{x.c.name}</span>
+                  <span className="font-medium">{x.name}</span>
                   <span className="tabular font-bold">{x.n}</span>
                 </div>
                 <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
                   <div
                     className="h-full rounded-full transition-[width] duration-1000 ease-out"
-                    style={{ width: mounted ? `${(x.n / maxCat) * 100}%` : "0%", background: `linear-gradient(90deg, ${x.c.color}aa, ${x.c.color})` }}
+                    style={{ width: mounted ? `${(x.n / maxCat) * 100}%` : "0%", background: `linear-gradient(90deg, ${x.color}aa, ${x.color})` }}
                   />
                 </div>
                 </a>
@@ -192,9 +198,9 @@ export function Dashboard() {
               Categoria, priorità e bozza di risposta in un clic, con i dati personali mascherati e la decisione finale sempre all'agente.
             </p>
           </div>
-          {open.find((t) => t.status === "new") && (
+          {firstNew && (
             <button
-              onClick={() => go(`/ticket/${open.find((t) => t.status === "new")!.id}`)}
+              onClick={() => go(`/ticket/${firstNew.id}`)}
               className="inline-flex items-center gap-2 rounded-xl bg-ink-950 px-4 py-2.5 text-sm font-bold text-white transition hover:-translate-y-px"
             >
               Provalo su un ticket nuovo <ArrowRight size={16} />
@@ -311,6 +317,98 @@ function Donut({ parts, mounted, children }: { parts: { value: number; color: st
       <div className="absolute inset-0 grid place-items-center text-center">
         <div>{children}</div>
       </div>
+    </div>
+  );
+}
+
+/** The home of a requester: open a ticket in one click and follow your own. */
+function RequesterHome() {
+  const { tickets, session, workflows } = useStore();
+  const first = session?.user.name.split(" ")[0] ?? "";
+  if (!tickets) return <Skeleton />;
+  const open = tickets.filter(isOpen);
+  const done = tickets.filter((t) => !isOpen(t));
+  const label = (t: Ticket) => workflows?.items.find((w) => w.type === t.type)?.stages.find((s) => s.key === t.stage)?.label ?? t.stage;
+  const toSurvey = done.filter((t) => t.status === "resolved" && !t.survey);
+  return (
+    <div className="space-y-6">
+      <section className="relative overflow-hidden rounded-3xl bg-ink-950 px-6 py-7 text-white sm:px-8 sm:py-9">
+        <div className="pointer-events-none absolute -right-10 -top-24 h-72 w-72 animate-float rounded-full bg-flare-500/40 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-28 right-48 h-72 w-72 animate-float rounded-full bg-volt-500/40 blur-3xl [animation-delay:-3s]" />
+        <div className="relative">
+          <p className="text-sm font-semibold text-ink-300">
+            {greeting()}, {first}
+          </p>
+          <h1 className="mt-1 max-w-xl text-3xl font-extrabold leading-tight tracking-tight [text-wrap:balance] sm:text-4xl">Come possiamo aiutarti?</h1>
+          <p className="mt-2 text-sm text-ink-300">
+            {open.length === 0 ? "Non hai richieste aperte." : `${open.length} ${open.length === 1 ? "richiesta aperta" : "richieste aperte"}: ti scriviamo a ogni aggiornamento.`}
+          </p>
+        </div>
+      </section>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <a href="#/nuovo?type=incident" className="group animate-rise rounded-2xl bg-white p-5 ring-1 ring-line transition hover:-translate-y-1 hover:shadow-[0_18px_40px_-20px_rgb(14_19_36/0.35)]">
+          <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-flare-500 to-[#ff2e7e] text-white shadow-md">
+            <Wrench size={20} />
+          </span>
+          <p className="mt-4 text-lg font-extrabold">Segnala un problema</p>
+          <p className="text-sm text-slate-500">Qualcosa non funziona: PC, rete, posta, applicazioni.</p>
+        </a>
+        <a href="#/nuovo?type=request" className="group animate-rise rounded-2xl bg-white p-5 ring-1 ring-line transition hover:-translate-y-1 hover:shadow-[0_18px_40px_-20px_rgb(14_19_36/0.35)]" style={stagger(1, 70)}>
+          <span className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-volt-500 to-[#7a5af8] text-white shadow-md">
+            <PackagePlus size={20} />
+          </span>
+          <p className="mt-4 text-lg font-extrabold">Richiedi qualcosa</p>
+          <p className="text-sm text-slate-500">Un nuovo dispositivo, un accesso, un software.</p>
+        </a>
+      </div>
+
+      {toSurvey.length > 0 && (
+        <Card className="animate-rise p-5">
+          <h2 className="text-base font-bold">Com'è andata?</h2>
+          <p className="mb-3 text-xs text-slate-500">Un minuto per dirci se siamo stati d'aiuto.</p>
+          <ul className="space-y-1">
+            {toSurvey.slice(0, 3).map((t) => (
+              <li key={t.id}>
+                <a href={`#/ticket/${t.id}`} className="-mx-2 flex items-center gap-3 rounded-xl p-2 text-sm hover:bg-canvas">
+                  <HeartHandshake size={16} className="text-emerald-500" />
+                  <span className="tabular font-semibold text-slate-500">{t.key}</span>
+                  <span className="truncate font-semibold">{t.title}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <Card className="animate-rise p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold">Le tue richieste</h2>
+            <p className="text-xs text-slate-500">Aperte e risolte di recente</p>
+          </div>
+          <a href="#/ticket?f=all" className="text-xs font-semibold text-volt-600 hover:underline">
+            Vedi tutte
+          </a>
+        </div>
+        <ul className="divide-y divide-line/70">
+          {[...open, ...done].slice(0, 8).map((t) => (
+            <li key={t.id}>
+              <a href={`#/ticket/${t.id}`} className="-mx-2 flex flex-col gap-1 rounded-xl p-2 transition hover:bg-canvas sm:flex-row sm:items-center sm:gap-3">
+                <span className="tabular w-20 shrink-0 text-xs font-semibold text-slate-500">{t.key}</span>
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t.title}</span>
+                <span className={`w-fit rounded-full px-2 py-0.5 text-[11px] font-bold ${isOpen(t) ? "bg-volt-50 text-volt-700" : "bg-emerald-50 text-emerald-700"}`}>{label(t)}</span>
+                <span className="text-xs text-slate-400">{t.assignee ? `con ${t.assignee}` : "in arrivo al service desk"}</span>
+              </a>
+            </li>
+          ))}
+          {tickets.length === 0 && (
+            <li className="flex items-center gap-2 py-6 text-sm text-slate-500">
+              <CircleHelp size={16} /> Non hai ancora aperto richieste.
+            </li>
+          )}
+        </ul>
+      </Card>
     </div>
   );
 }

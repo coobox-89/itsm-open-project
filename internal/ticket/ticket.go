@@ -121,20 +121,60 @@ type Service struct {
 	// are committed. Changes made under Quiet(ctx) are not reported, so an
 	// automation that moves a ticket does not start other automations.
 	Events func(ctx context.Context, tenantID string, ev Event)
+	// Notify, when set, hears every event, also the ones made under Quiet:
+	// people are told about a ticket assigned to them whoever assigned it.
+	Notify func(ctx context.Context, tenantID string, ev Event)
 }
 
 // Event is something that happened to a ticket.
 type Event struct {
-	Kind   string // EventCreated or EventStageChanged
+	Kind   string // one of the Event* constants
 	Ticket Ticket
-	From   string // the previous stage, for EventStageChanged
+	From   string // the previous stage (EventStageChanged) or assignee (EventAssigned)
+	// Actor is who made the change.
+	Actor string
+	// Comment is the message added, for EventCommented.
+	Comment *Comment
+	// FromRequester marks a comment written by the requester.
+	FromRequester bool
 }
 
 // Ticket events.
 const (
 	EventCreated      = "created"
 	EventStageChanged = "stage_changed"
+	EventAssigned     = "assigned"
+	EventCommented    = "commented"
+	EventSLABreached  = "sla_breached"
+	EventSLAAtRisk    = "sla_at_risk"
 )
+
+// RaiseSLA marks a ticket as breached or at risk once and tells people and
+// workflows about it. It reports whether the event was raised now.
+func (s *Service) RaiseSLA(ctx context.Context, tenantID string, t Ticket, kind string) (bool, error) {
+	col := "sla_breached_at"
+	if kind == EventSLAAtRisk {
+		col = "sla_warned_at"
+	}
+	raised := false
+	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE tickets SET `+col+` = now() WHERE id = $1 AND `+col+` IS NULL`, t.ID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		raised = true
+		action := "sla.breached"
+		if kind == EventSLAAtRisk {
+			action = "sla.at_risk"
+		}
+		return db.Audit(ctx, tx, tenantID, "system", action, "ticket", t.ID, map[string]any{"key": t.Key, "priority": t.Priority})
+	})
+	if err != nil || !raised {
+		return false, err
+	}
+	s.emit(ctx, tenantID, Event{Kind: kind, Ticket: t, Actor: "SLA"})
+	return true, nil
+}
 
 type quietKey struct{}
 
@@ -148,6 +188,9 @@ type engineKey struct{}
 func ByEngine(ctx context.Context) context.Context { return context.WithValue(ctx, engineKey{}, true) }
 
 func (s *Service) emit(ctx context.Context, tenantID string, ev Event) {
+	if s.Notify != nil {
+		s.Notify(ctx, tenantID, ev)
+	}
 	if s.Events != nil && ctx.Value(quietKey{}) == nil {
 		s.Events(ctx, tenantID, ev)
 	}
@@ -285,7 +328,7 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 		return Ticket{}, err
 	}
 	s.decorate(&t, cfg)
-	s.emit(ctx, tenantID, Event{Kind: EventCreated, Ticket: t})
+	s.emit(ctx, tenantID, Event{Kind: EventCreated, Ticket: t, Actor: actor})
 	return t, nil
 }
 
@@ -361,7 +404,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		return Ticket{}, ValidationError{"la priorità va da 1 a 4"}
 	}
 	var t Ticket
-	var moved *Event
+	var moved, assigned *Event
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
@@ -452,7 +495,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			changes["assignee"] = strings.TrimSpace(*in.Assignee)
 		}
 		if target != nil {
-			moved = &Event{Kind: EventStageChanged, From: from}
+			moved = &Event{Kind: EventStageChanged, From: from, Actor: actor}
 			changes["stage"] = target.Key
 			if target.Status != cur.Status {
 				changes["status"] = target.Status
@@ -471,11 +514,12 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 			}
 		}
 		if p, ok := changes["priority"]; ok {
-			if _, err := tx.Exec(ctx, `UPDATE tickets SET priority = $2 WHERE id = $1`, id, p); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET priority = $2, sla_warned_at = NULL, sla_breached_at = NULL WHERE id = $1`, id, p); err != nil {
 				return err
 			}
 		}
 		if a, ok := changes["assignee"]; ok {
+			assigned = &Event{Kind: EventAssigned, From: cur.Assignee, Actor: actor}
 			if _, err := tx.Exec(ctx, `UPDATE tickets SET assignee = $2 WHERE id = $1`, id, a); err != nil {
 				return err
 			}
@@ -522,6 +566,10 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		return Ticket{}, err
 	}
 	s.decorate(&t, cfg)
+	if assigned != nil {
+		assigned.Ticket = t
+		s.emit(ctx, tenantID, *assigned)
+	}
 	if moved != nil {
 		moved.Ticket = t
 		s.emit(ctx, tenantID, *moved)

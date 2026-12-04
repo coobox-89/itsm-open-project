@@ -12,7 +12,7 @@ const staffOnly = new Set(["channel", "ci", "group", "level", "swarmType", "skil
 export function NewTicket() {
   const { categories, people, setTicket, toast, refreshMeta, session, workflows } = useStore();
   const staff = session?.user.role !== "requester";
-  const [form, setForm] = useState({ type: "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
+  const [form, setForm] = useState({ type: new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("type") === "request" ? "request" : "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const wf = workflowOf(workflows, form.type);

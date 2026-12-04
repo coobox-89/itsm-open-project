@@ -42,14 +42,16 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 		return Ticket{}, ValidationError{"tipo non valido: reply o note"}
 	}
 	var acked bool
+	var added Comment
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		acked = cur.Fields["acknowledgedBy"] != "" || cur.Status == "resolved" || cur.Status == "closed"
-		if _, err := tx.Exec(ctx, `INSERT INTO ticket_comments (tenant_id, ticket_id, author, kind, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-			tenantID, id, actor, in.Kind, in.Body, s.Now()); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO ticket_comments (tenant_id, ticket_id, author, kind, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING id, author, kind, body, created_at`, tenantID, id, actor, in.Kind, in.Body, s.Now()).
+			Scan(&added.ID, &added.Author, &added.Kind, &added.Body, &added.CreatedAt); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE tickets SET updated_at = $2 WHERE id = $1`, id, s.Now()); err != nil {
@@ -65,7 +67,12 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 			return Ticket{}, err
 		}
 	}
-	return s.Get(ctx, tenantID, id)
+	t, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return Ticket{}, err
+	}
+	s.emit(ctx, tenantID, Event{Kind: EventCommented, Ticket: t, Actor: actor, Comment: &added, FromRequester: in.FromRequester})
+	return t, nil
 }
 
 func loadComments(ctx context.Context, tx pgx.Tx, t *Ticket) error {
