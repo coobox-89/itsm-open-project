@@ -3,6 +3,7 @@ import { ArrowLeft, Bot, Clock, Crown, Hexagon, Lock, MessageSquare, Send, Shiel
 import { api, type Approval, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
 import { RunList } from "./flow";
 import { ItilCard, ProcessPanel } from "./ProcessPanel";
+import { COMPOSE, ConfigPanel, KnowledgePanel } from "./TicketModules";
 import { go } from "./nav";
 import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
@@ -122,6 +123,8 @@ export function TicketDetail({ id }: { id: string }) {
             />
           )}
 
+          <KnowledgePanel ticket={t} staff={staff} />
+
           <Composer ticket={t} staff={staff} onSent={(nt) => run(Promise.resolve(nt))} />
           <Activity ticket={t} />
         </div>
@@ -145,6 +148,7 @@ export function TicketDetail({ id }: { id: string }) {
             </Card>
           )}
           {staff && wf && <ProcessPanel ticket={t} wf={wf} onUpdate={(u, msg) => run(api.update(t.id, u), msg)} />}
+          {staff && <ConfigPanel ticket={t} />}
           {staff && <AutomationPanel ticketId={t.id} version={t.updatedAt} />}
           {staff && swarming && (
             <SwarmPanel
@@ -273,6 +277,19 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // A knowledge article chosen in the side panel lands here, ready to edit.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ text: string; kind: "reply" | "note" }>).detail;
+      if (staff) setKind(d.kind);
+      setBody((b) => (b.trim() ? `${b.trimEnd()}\n\n${d.text}` : d.text));
+      box.current?.focus();
+      box.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.addEventListener(COMPOSE, on);
+    return () => window.removeEventListener(COMPOSE, on);
+  }, [staff]);
   const send = async () => {
     if (!body.trim()) return;
     setBusy(true);
@@ -305,6 +322,7 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
         ))}
       </div>}
       <textarea
+        ref={box}
         rows={3}
         value={body}
         onChange={(e) => setBody(e.target.value)}

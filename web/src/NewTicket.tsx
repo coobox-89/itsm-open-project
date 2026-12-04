@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { AlertTriangle, ArrowRight, GitPullRequestArrow, PackagePlus, Search, ShieldCheck, Sparkles } from "lucide-react";
-import { api } from "./api";
+import { api, links } from "./api";
+import { Deflection, useMyAssets } from "./TicketModules";
 import { FieldInput, matrix } from "./itil";
 import { go } from "./nav";
 import { useStore, workflowOf } from "./store";
@@ -15,6 +16,9 @@ export function NewTicket() {
   const [form, setForm] = useState({ type: new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("type") === "request" ? "request" : "incident", title: "", description: "", requester: "", category: "", priority: 3, assignee: "" });
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // Requesters say which of their devices is involved; agents link it from the ticket.
+  const mine = useMyAssets(!staff);
+  const [device, setDevice] = useState("");
   const wf = workflowOf(workflows, form.type);
   const first = wf?.stages[0];
   const shown = (first?.show ?? []).filter((k) => staff || !staffOnly.has(k));
@@ -31,6 +35,13 @@ export function NewTicket() {
       const own = Object.fromEntries(Object.entries(fields).filter(([k, v]) => v && shown.includes(k)));
       if (!staff && wf?.fields.some((f) => f.key === "channel")) own.channel = "portal";
       const t = await api.create({ ...form, category: form.category || undefined, fields: own });
+      if (device) {
+        try {
+          await links.add(t.id, "asset", device);
+        } catch (err) {
+          toast((err as Error).message, "error");
+        }
+      }
       setTicket(t);
       void refreshMeta();
       toast(`${t.key} creato`);
@@ -137,6 +148,19 @@ export function NewTicket() {
               </select>
             </label>
           )}
+          {!staff && mine.length > 0 && (
+            <label className="block text-sm font-semibold">
+              Dispositivo interessato
+              <select className={`${inputClass} mt-1.5`} value={device} onChange={(e) => setDevice(e.target.value)}>
+                <option value="">Nessuno in particolare</option>
+                {mine.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.tag}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {staff && <label className="block text-sm font-semibold">
             Assegna a
             <select className={`${inputClass} mt-1.5`} value={form.assignee} onChange={set("assignee")}>
@@ -152,6 +176,7 @@ export function NewTicket() {
           </label>}
         </div>
       </Card>
+      <Deflection text={`${form.title} ${form.description}`} category={form.category} />
       {wf && first && defs.length > 0 && (
         <Card className="space-y-4 p-6" aria-label={`Scheda ${wf.label}`}>
           <div className="flex flex-wrap items-start justify-between gap-2">

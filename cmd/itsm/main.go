@@ -25,8 +25,10 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/ai"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/automation"
+	"github.com/coobox-89/itsm-open-project/internal/cmdb"
 	"github.com/coobox-89/itsm-open-project/internal/db"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
+	"github.com/coobox-89/itsm-open-project/internal/kb"
 	"github.com/coobox-89/itsm-open-project/internal/mail"
 	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
@@ -153,8 +155,13 @@ func run(cmd string) error {
 		}
 		return automation.Mutes{Requester: st.Notifications.MuteRequester, Agents: st.Notifications.MuteAgents}
 	}
+	cm := &cmdb.Service{Pool: pool, Now: time.Now}
+	kbs := &kb.Service{Pool: pool, Now: time.Now}
 	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
 		if err := seed(ctx, pool, svc, adm, auto); err != nil {
+			return err
+		}
+		if err := seedModules(ctx, pool, cm, kbs); err != nil {
 			return err
 		}
 		if cmd == "seed" {
@@ -168,7 +175,7 @@ func run(cmd string) error {
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {
-		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo) }()
+		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo, cm, kbs) }()
 	}
 	select {
 	case <-ctx.Done():
@@ -292,7 +299,7 @@ func newAuthService(ctx context.Context, adm *admin.Service) (*auth.Service, err
 	return a, nil
 }
 
-func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo) error {
+func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo, cm *cmdb.Service, kbs *kb.Service) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -305,7 +312,8 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *a
 		return err
 	}
 	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model,
-		Automations: auto, SMTPConfigured: auto.Mailer != nil}
+		Automations: auto, SMTPConfigured: auto.Mailer != nil,
+		CMDB: cm, KB: kbs}
 	// Raised only by test runs that sign in many times from one address.
 	if n, err := strconv.Atoi(os.Getenv("ITSM_AUTH_RATE_LIMIT")); err == nil && n > 0 {
 		opts.AuthRateLimit = n

@@ -25,6 +25,8 @@ test("service desk: ricerca, assistente, ticket e console admin", async ({ page 
     await page.getByRole("button", { name: "Cerca", exact: true }).click();
     await page.keyboard.type("irene");
     await dialog.getByText("Irene Vitale").click();
+    await expect(page).toHaveURL(/#\/ticket\?/);
+    await expect(page.getByRole("heading", { name: "Ticket", exact: true })).toBeVisible();
     await expect(page.locator("main ul")).toContainText("Irene");
 
     await page.getByRole("button", { name: "Cerca", exact: true }).click();
