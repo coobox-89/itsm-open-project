@@ -110,10 +110,11 @@ func (s *Service) askApproval(ctx context.Context, rs *runState, n Node, t ticke
 
 const approvalSelect = `SELECT p.id, p.ticket_id,
 		CASE t.type WHEN 'request' THEN 'REQ-' WHEN 'problem' THEN 'PRB-' WHEN 'change' THEN 'CHG-' ELSE 'INC-' END || t.number,
-		t.title, t.description, t.requester, t.category, a.name,
+		t.title, t.description, t.requester, t.category, coalesce(a.name, 'Processo ' || CASE r.process
+			WHEN 'request' THEN 'Service request' WHEN 'problem' THEN 'Problem' WHEN 'change' THEN 'Change' ELSE 'Incident' END),
 		p.approver_name, p.approver_email, p.message, p.status, p.comment, p.decided_by, p.created_at, p.decided_at
 	FROM approvals p JOIN tickets t ON t.id = p.ticket_id
-	JOIN automation_runs r ON r.id = p.run_id JOIN automations a ON a.id = r.automation_id `
+	JOIN automation_runs r ON r.id = p.run_id LEFT JOIN automations a ON a.id = r.automation_id `
 
 func scanApprovals(rows pgx.Rows) ([]Approval, error) {
 	defer rows.Close()
@@ -291,6 +292,15 @@ func (s *Service) decide(ctx context.Context, tenantID, where, arg, by string, d
 
 // resume continues a run from the approval node, on the branch of the answer.
 func (s *Service) resume(ctx context.Context, tenantID, runID, node, status, comment, by string) error {
+	var isProcess bool
+	if err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT automation_id IS NULL FROM automation_runs WHERE id = $1`, runID).Scan(&isProcess)
+	}); err != nil {
+		return err
+	}
+	if isProcess {
+		return s.resumeProcess(ctx, tenantID, runID, node, status, comment, by)
+	}
 	rs := &runState{id: runID, tenant: tenantID, vars: map[string]string{}}
 	var raw, graph []byte
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {

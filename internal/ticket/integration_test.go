@@ -143,9 +143,7 @@ func TestSuggestDecideAndSurvey(t *testing.T) {
 	if got.Priority != 2 || got.Category != "Rete e VPN" {
 		t.Fatalf("accepted suggestion not applied: %+v", got)
 	}
-	if _, err := svc.Update(ctx, a, "test", tk.ID, ticket.UpdateInput{Status: ptr("resolved")}); err != nil {
-		t.Fatal(err)
-	}
+	setStatus(t, svc, a, tk.ID, "resolved")
 	got, err = svc.SubmitSurvey(ctx, a, tk.ID, ticket.Survey{CSAT: ptr(5), CES: ptr(1)})
 	if err != nil {
 		t.Fatal(err)
@@ -169,8 +167,12 @@ func TestCommentsSurviveStatusChange(t *testing.T) {
 	if _, err := svc.AddComment(ctx, a, "agente", tk.ID, ticket.CommentInput{Kind: "reply", Body: "Ci stiamo lavorando."}); err != nil {
 		t.Fatal(err)
 	}
+	if got, _ := svc.Get(ctx, a, tk.ID); got.Fields["acknowledgedBy"] != "agente" || got.Assignee != "agente" {
+		t.Fatalf("the first reply does not take charge: %+v %q", got.Fields, got.Assignee)
+	}
 	for _, st := range []string{"pending", "resolved"} {
-		got, err := svc.Update(ctx, a, "agente", tk.ID, ticket.UpdateInput{Status: ptr(st)})
+		setStatus(t, svc, a, tk.ID, st)
+		got, err := svc.Get(ctx, a, tk.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Bot, Building2, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
-import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type Workflows } from "./api";
+import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type TicketType, type WorkflowMode, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
 import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger, timeAgo } from "./ui";
@@ -8,6 +8,7 @@ import { nodeMeta } from "./flow";
 
 // The canvas library is loaded only when the editor opens.
 const WorkflowEditor = lazy(() => import("./WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
+const ProcessDesigner = lazy(() => import("./ProcessDesigner").then((m) => ({ default: m.ProcessDesigner })));
 
 const tabs = [
   { id: "generale", label: "Organizzazione", icon: Building2 },
@@ -56,6 +57,15 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
   const usesSettings = ["generale", "sla", "xla", "workflow", "assistente"].includes(current.id);
 
   // The editor needs the whole width of the page.
+  if (current.id === "workflow" && sub.startsWith("processo/")) {
+    const [, type = "incident", mode] = sub.split("/");
+    const m = (mode === "swarming" || mode === "itil" ? mode : settings?.workflow ?? "itil") as WorkflowMode;
+    return (
+      <Suspense fallback={<div className="ai-shimmer h-[70vh] rounded-2xl" />}>
+        <ProcessDesigner key={`${type}/${m}`} type={type as TicketType} mode={m} />
+      </Suspense>
+    );
+  }
   if (current.id === "workflow" && sub)
     return (
       <Suspense fallback={<div className="ai-shimmer h-[70vh] rounded-2xl" />}>
@@ -198,13 +208,13 @@ const modes = [
     id: "itil",
     label: "ITIL base",
     icon: Layers,
-    hint: "Incident e service request passano dal primo livello al secondo con escalation funzionale.",
+    hint: "Triage, diagnosi di primo livello ed escalation funzionale al secondo e terzo livello. Change approvati dal CAB.",
   },
   {
     id: "swarming",
     label: "Swarming",
     icon: Hexagon,
-    hint: "Niente livelli: il ticket va subito a uno sciame di esperti guidato da un owner.",
+    hint: "Niente livelli: il ticket va a uno sciame di esperti guidato da un owner. Change approvati con revisione tra pari.",
   },
 ] as const;
 
@@ -217,7 +227,7 @@ function Automations() {
     api.automationTemplates().then(setTemplates).catch(() => undefined);
   }, [toast]);
   return (
-    <Section title="Workflow personalizzati" hint="Disegna in modo visuale cosa succede quando si apre un ticket o cambia fase: condizioni, approvazioni, email, notifiche e modifiche al ticket.">
+    <Section title="Automazioni aggiuntive" hint="Regole che girano accanto ai processi: quando si apre un ticket o cambia fase, con condizioni, approvazioni, email, notifiche e modifiche al ticket." i={2}>
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => (window.location.hash = "#/admin/workflow/nuovo")}>
           <Plus size={16} /> Nuovo workflow
@@ -339,8 +349,7 @@ function WorkflowSettings({ s, set }: Edit) {
   }, [s.workflow]);
   return (
     <>
-      <Automations />
-      <Section title="Modello di lavoro" hint="Vale per incident e service request. Problem e change seguono sempre ITIL. I ticket aperti continuano dalla fase equivalente.">
+      <Section title="Modello di lavoro" hint="Sceglie quale versione dei processi è attiva per tutti i tipi di ticket, con i suoi campi e le sue fasi. I ticket aperti continuano dalla fase equivalente.">
         <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Modello di workflow">
           {modes.map((m) => {
             const on = s.workflow === m.id;
@@ -366,35 +375,50 @@ function WorkflowSettings({ s, set }: Edit) {
           })}
         </div>
       </Section>
-      <Section title="Workflow preconfigurati" hint="Le fasi e i passaggi consentiti: il server rifiuta ogni passaggio non previsto." i={2}>
+      <Section title="Processi per tipo di ticket" hint="Ogni processo è un diagramma a blocchi: fasi, condizioni Sì/No, approvazioni, email e notifiche. Modificarlo cambia i form di apertura, la scheda del ticket e i passaggi consentiti." i={1}>
         {!preview ? (
           <div className="ai-shimmer h-40 rounded-xl" />
         ) : (
-          <div className="space-y-5">
+          <div className="grid gap-3 lg:grid-cols-2">
             {preview.items.map((w) => (
-              <div key={w.type}>
-                <p className="text-sm font-bold">
-                  {w.label} <span className="tabular text-xs font-semibold text-slate-400">{w.prefix}</span>
-                </p>
-                <ol className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {w.stages.map((st, i) => (
-                    <li key={st.key} className="flex items-center gap-1.5" title={st.hint}>
-                      {i > 0 && (st.key === "rejected" ? <span className="px-0.5 text-[11px] font-semibold text-slate-400">oppure</span> : <ArrowRight size={12} className="text-slate-300" />)}
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          st.swarm ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200" : st.status === "pending" ? "bg-slate-100 text-slate-600" : st.status === "resolved" || st.status === "closed" ? "bg-emerald-50 text-emerald-700" : "bg-canvas text-slate-700 ring-1 ring-line"
-                        }`}
-                      >
-                        {st.label}
-                      </span>
-                    </li>
-                  ))}
+              <a
+                key={w.type}
+                href={`#/admin/workflow/processo/${w.type}/${s.workflow}`}
+                aria-label={`Disegna il processo ${w.label}`}
+                className="group block rounded-2xl bg-canvas p-4 ring-1 ring-line transition hover:bg-white hover:shadow-[0_18px_40px_-22px_rgb(14_19_36/0.45)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold">
+                    {w.label} <span className="tabular text-xs font-semibold text-slate-400">{w.prefix}</span>
+                    {w.custom && <span className="ml-2 rounded-full bg-volt-50 px-2 py-0.5 text-[11px] font-semibold text-volt-700">Personalizzato</span>}
+                  </p>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-volt-600 group-hover:underline">
+                    <Pencil size={13} /> Disegna
+                  </span>
+                </div>
+                <ol className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {w.stages
+                    .filter((st) => st.kind !== "approval")
+                    .map((st, i) => (
+                      <li key={st.key} className="flex items-center gap-1.5" title={st.hint}>
+                        {i > 0 && <ArrowRight size={12} className="text-slate-300" />}
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            st.swarm ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200" : st.status === "pending" ? "bg-slate-100 text-slate-600" : st.status === "resolved" || st.status === "closed" ? "bg-emerald-50 text-emerald-700" : "bg-white text-slate-700 ring-1 ring-line"
+                          }`}
+                        >
+                          {st.label}
+                        </span>
+                      </li>
+                    ))}
                 </ol>
-              </div>
+                <p className="mt-2 text-[11px] text-slate-500">{w.fields.length} campi ITIL · {w.stages.filter((st) => st.kind === "approval").length} approvazioni</p>
+              </a>
             ))}
           </div>
         )}
       </Section>
+      <Automations />
     </>
   );
 }

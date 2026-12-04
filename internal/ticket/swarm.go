@@ -14,8 +14,8 @@ type SwarmInput struct {
 	Member string `json:"member"`
 }
 
-// JoinSwarm adds an expert to the swarm of an incident or service request.
-// It works only in the swarming model, where those tickets have no tiers.
+// JoinSwarm adds an expert to the swarm of a ticket. It works only in the
+// swarming model, for ticket types whose process has a swarm stage.
 func (s *Service) JoinSwarm(ctx context.Context, tenantID, actor, id string, in SwarmInput) (Ticket, error) {
 	return s.changeSwarm(ctx, tenantID, actor, id, in, true)
 }
@@ -39,8 +39,12 @@ func (s *Service) changeSwarm(ctx context.Context, tenantID, actor, id string, i
 		if err != nil {
 			return err
 		}
-		if cfg.Mode != ModeSwarming || (cur.Type != TypeIncident && cur.Type != TypeRequest) {
-			return ValidationError{"lo sciame si usa con il modello swarming, per incident e service request"}
+		swarmed := false
+		for _, st := range cfg.workflow(cur.Type).Stages {
+			swarmed = swarmed || st.Swarm
+		}
+		if cfg.Mode != ModeSwarming || !swarmed {
+			return ValidationError{"lo sciame si usa con il modello swarming, nei processi che hanno una fase di sciame"}
 		}
 		action := "ticket.swarm_joined"
 		if join {

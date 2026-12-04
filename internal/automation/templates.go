@@ -15,8 +15,10 @@ func Templates(approverName, approverEmail, category string) []Template {
 }
 
 // AssetRequest is the "richiesta asset aziendale" workflow: a service
-// request for company equipment waits for the manager's approval, then goes
-// to fulfillment or is rejected, and the requester is told by email.
+// request for company equipment of one category waits for the manager's
+// approval, then goes to triage and fulfilment or is rejected, and the
+// requester is told by email. The service request process asks the same
+// approval by catalog item; this rule does it by category.
 func AssetRequest(approverName, approverEmail, category string) Template {
 	n := func(id, typ string, x, y float64, data map[string]string) Node {
 		return Node{ID: id, Type: typ, Position: Position{X: x, Y: y}, Data: data}
@@ -35,7 +37,7 @@ func AssetRequest(approverName, approverEmail, category string) Template {
 				n("to-approval", SetStage, 0, 150, map[string]string{"label": "In approvazione", "stage": "approval"}),
 				n("manager", ApprovalNode, 0, 300, map[string]string{"label": "Autorizzazione del manager", "approverName": approverName, "approverEmail": approverEmail,
 					"message": "{{ticket.requester}} chiede una dotazione aziendale. Approvi la spesa?"}),
-				n("fulfil", SetStage, -220, 470, map[string]string{"label": "Avvia l'evasione", "stage": "fulfillment"}),
+				n("fulfil", SetStage, -220, 470, map[string]string{"label": "Avvia il triage", "stage": "triage"}),
 				n("mail-ok", Email, -220, 620, map[string]string{"label": "Esito al richiedente", "to": "requester",
 					"subject": "{{ticket.key}} approvata",
 					"body":    "La tua richiesta \"{{ticket.title}}\" è stata approvata da {{approval.by}}. Il service desk la sta preparando.\n\n{{ticket.link}}"}),

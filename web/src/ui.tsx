@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import type { SLAState, Status, Ticket, XLABand } from "./api";
 
 export const statusLabel: Record<Status, string> = {
@@ -238,9 +238,9 @@ export function Avatar({ name, size = 32 }: { name: string; size?: number }) {
   );
 }
 
-export function Card({ children, className = "", style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+export function Card({ children, className = "", style, ...rest }: { children: ReactNode; className?: string; style?: CSSProperties } & Omit<HTMLAttributes<HTMLElement>, "className" | "style" | "children">) {
   return (
-    <section className={`min-w-0 rounded-2xl bg-white shadow-[0_1px_2px_rgb(14_19_36/0.04),0_8px_24px_-12px_rgb(14_19_36/0.12)] ring-1 ring-line ${className}`} style={style}>
+    <section {...rest} className={`min-w-0 rounded-2xl bg-white shadow-[0_1px_2px_rgb(14_19_36/0.04),0_8px_24px_-12px_rgb(14_19_36/0.12)] ring-1 ring-line ${className}`} style={style}>
       {children}
     </section>
   );

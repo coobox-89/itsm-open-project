@@ -1,23 +1,23 @@
-// Custom workflows: the visual editor, the ready "richiesta asset aziendale"
-// workflow with the manager's approval from the app and from the email link,
-// notifications and the outbox.
+// Approvals and custom automations: the service request process asks the
+// manager for catalog items that need approval, from the app and from the
+// email link; the visual editor of extra automations; notifications and the outbox.
 const { test, expect } = require("@playwright/test");
 const { signIn, open, api, watchErrors, noHorizontalScroll } = require("./helpers");
 
 const tag = Date.now().toString(36);
 
-test("workflow personalizzati: approvazione del manager da app e da email", async ({ page, browser }) => {
+test("approvazione del manager da app e da email, automazioni aggiuntive", async ({ page, browser }) => {
   const errors = watchErrors(page, /409|422/);
   await signIn(page, "admin");
 
-  await test.step("il modello è pronto e attivo nella configurazione", async () => {
+  await test.step("l'automazione di esempio è pronta come bozza: l'approvazione la fa il processo", async () => {
     await open(page, "/admin/workflow");
     const card = page.locator("main a", { hasText: "Richiesta asset aziendale" });
-    await expect(card).toContainText("Attivo");
+    await expect(card).toContainText("Bozza");
     await card.click();
     await expect(page.getByTestId("node-approval")).toContainText("Giulia Ferri");
     await expect(page.locator(".react-flow__edge")).toHaveCount(6);
-    await expect(page.getByRole("switch", { name: "Attivo" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("switch", { name: "Attivo" })).toHaveAttribute("aria-checked", "false");
   });
 
   let first;
@@ -28,12 +28,13 @@ test("workflow personalizzati: approvazione del manager da app e da email", asyn
       description: "Serve entro lunedì",
       requester: "Anna Rossi",
       category: "Postazioni di lavoro",
+      fields: { catalogItem: "hardware" },
     });
     expect(r.status).toBe(201);
     first = r.body;
     await open(page, `/ticket/${first.id}`);
-    await expect(page.locator("main")).toContainText("In approvazione");
-    await expect(page.locator("main")).toContainText("Chiesta a Giulia Ferri");
+    await expect(page.locator("[aria-current=step]")).toHaveText("Approvazione del responsabile");
+    await expect(page.locator("main")).toContainText("In attesa di «Approvazione del responsabile»");
 
     await page.reload();
     const bell = page.getByRole("button", { name: /Notifiche, \d+ da leggere/ });
@@ -47,8 +48,8 @@ test("workflow personalizzati: approvazione del manager da app e da email", asyn
     await expect(page.locator("main section", { hasText: first.title })).toContainText("Approvata da Giulia Ferri");
 
     await open(page, `/ticket/${first.id}`);
-    await expect(page.locator("main")).toContainText("In evasione");
-    await expect(page.locator("main")).toContainText("Approvazione approvata da Giulia Ferri");
+    await expect(page.locator("[aria-current=step]")).toHaveText("Triage");
+    await expect(page.locator("main")).toContainText("approvata da Giulia Ferri");
   });
 
   await test.step("posta in uscita: richiesta al manager ed esito al richiedente", async () => {
@@ -60,7 +61,7 @@ test("workflow personalizzati: approvazione del manager da app e da email", asyn
   });
 
   await test.step("il manager respinge dal link dell'email, senza accedere", async () => {
-    const r = await api(page, "POST", "/tickets", { type: "request", title: `Secondo monitor ${tag}`, requester: "Anna Rossi", category: "Postazioni di lavoro" });
+    const r = await api(page, "POST", "/tickets", { type: "request", title: `Secondo monitor ${tag}`, requester: "Anna Rossi", category: "Postazioni di lavoro", fields: { catalogItem: "hardware" } });
     const second = r.body;
     const box = await api(page, "GET", "/admin/outbox");
     const mail = box.body.items.find((e) => e.subject.includes(`Approvazione richiesta: ${second.key}`));
@@ -70,7 +71,7 @@ test("workflow personalizzati: approvazione del manager da app e da email", asyn
     const ctx = await browser.newContext();
     const guest = await ctx.newPage();
     await guest.goto(`/#/approvazione/${token}`);
-    await expect(guest.getByText(second.title)).toBeVisible();
+    await expect(guest.getByRole("heading", { name: second.title })).toBeVisible();
     await guest.getByLabel(/Commento/).fill("Già assegnato a inizio anno");
     await guest.getByRole("button", { name: "Respingi" }).click();
     await expect(guest.getByText(/Respinta da Giulia Ferri/)).toBeVisible();
@@ -126,7 +127,7 @@ test("workflow personalizzati: approvazione del manager da app e da email", asyn
   errors.check();
 });
 
-test("workflow personalizzati su telefono", async ({ page }) => {
+test("automazioni e approvazioni su telefono", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "admin");
   await open(page, "/admin/workflow");

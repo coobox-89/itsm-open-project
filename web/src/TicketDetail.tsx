@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Bot, Check, Clock, Crown, Hexagon, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
-import { api, type Approval, type AutomationRun, type Person, type Suggestion, type Ticket, type Workflow } from "./api";
+import { ArrowLeft, Bot, Clock, Crown, Hexagon, Lock, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
+import { api, type Approval, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
 import { RunList } from "./flow";
+import { ItilCard, ProcessPanel } from "./ProcessPanel";
 import { go } from "./nav";
 import { stageOf, typeLabel, useStore, workflowOf } from "./store";
 import {
@@ -40,8 +41,10 @@ export function TicketDetail({ id }: { id: string }) {
       setTicket(nt);
       if (msg) toast(msg);
       void refreshMeta();
+      return true;
     } catch (e) {
       toast((e as Error).message, "error");
+      return false;
     }
   };
 
@@ -54,7 +57,7 @@ export function TicketDetail({ id }: { id: string }) {
   const slaPct = t.sla.state === "met" ? 100 : Math.min(100, t.sla.percent);
   const wf = workflowOf(workflows, t.type);
   const stage = stageOf(workflows, t);
-  const swarming = workflows?.mode === "swarming" && (t.type === "incident" || t.type === "request");
+  const swarming = workflows?.mode === "swarming" && !!wf?.stages.some((s) => s.swarm);
 
   return (
     <div className="space-y-5">
@@ -108,6 +111,8 @@ export function TicketDetail({ id }: { id: string }) {
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
           </Card>
 
+          {wf && <ItilCard ticket={t} wf={wf} staff={staff} onSave={(fields) => run(api.update(t.id, { fields }), "Scheda aggiornata")} />}
+
           {staff && session?.assistantEnabled !== false && (
             <Assistant
               ticket={t}
@@ -139,7 +144,7 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </Card>
           )}
-          {staff && wf && <WorkflowPanel ticket={t} wf={wf} mode={workflows?.mode ?? "itil"} onMove={(key, label) => run(api.update(t.id, { stage: key }), `Fase: ${label}`)} />}
+          {staff && wf && <ProcessPanel ticket={t} wf={wf} onUpdate={(u, msg) => run(api.update(t.id, u), msg)} />}
           {staff && <AutomationPanel ticketId={t.id} version={t.updatedAt} />}
           {staff && swarming && (
             <SwarmPanel
@@ -179,6 +184,7 @@ export function TicketDetail({ id }: { id: string }) {
               <div className="flex items-center gap-2">
                 {t.assignee ? <Avatar name={t.assignee} size={36} /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-canvas text-slate-400"><UserRound size={18} /></span>}
                 <select
+                  aria-label={swarming ? "Owner dello sciame" : "Assegnato a"}
                   className={inputClass}
                   value={t.assignee}
                   onChange={(e) => run(api.update(t.id, { assignee: e.target.value }), e.target.value ? `Assegnato a ${e.target.value}` : "Assegnazione rimossa")}
@@ -310,7 +316,7 @@ function Composer({ ticket, staff, onSent }: { ticket: Ticket; staff: boolean; o
         aria-label={kind === "reply" ? "Risposta" : "Nota interna"}
       />
       <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta mette il ticket in lavorazione." : "Ctrl + Invio per inviare"}</p>
+        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta prende in carico il ticket." : "Ctrl + Invio per inviare"}</p>
         <Button onClick={send} disabled={busy || !body.trim()}>
           <Send size={15} /> {!staff ? "Invia" : kind === "reply" ? "Invia risposta" : "Salva nota"}
         </Button>
@@ -337,7 +343,7 @@ function AutomationPanel({ ticketId, version }: { ticketId: string; version: str
   const word = { pending: "In attesa", approved: "Approvata", rejected: "Respinta" };
   return (
     <Card className="p-5">
-      <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Workflow personalizzati</p>
+      <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Esecuzioni del processo e delle automazioni</p>
       {data.approvals.length > 0 && (
         <ul className="mt-3 space-y-2">
           {data.approvals.map((a) => (
@@ -356,61 +362,6 @@ function AutomationPanel({ ticketId, version }: { ticketId: string; version: str
         </ul>
       )}
       <RunList runs={data.runs} showAutomation />
-    </Card>
-  );
-}
-
-function WorkflowPanel({ ticket, wf, mode, onMove }: { ticket: Ticket; wf: Workflow; mode: string; onMove: (key: string, label: string) => void }) {
-  const cur = wf.stages.find((s) => s.key === ticket.stage) ?? wf.stages[0]!;
-  const visited = new Set(ticket.history.map((h) => h.stage));
-  const next = cur.next.map((k) => wf.stages.find((s) => s.key === k)!).filter(Boolean);
-  const itil = ticket.type === "problem" || ticket.type === "change" || mode === "itil";
-  return (
-    <Card className="p-5">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Workflow {wf.label}</p>
-        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${itil ? "bg-volt-50 text-volt-700" : "bg-amber-50 text-amber-700"}`}>
-          {itil ? "ITIL" : "Swarming"}
-        </span>
-      </div>
-      <ol className="mt-3 space-y-0.5" aria-label="Fasi del workflow">
-        {wf.stages.map((s) => {
-          const here = s.key === cur.key;
-          const done = !here && visited.has(s.key);
-          return (
-            <li
-              key={s.key}
-              aria-current={here ? "step" : undefined}
-              className={`flex items-center gap-2.5 rounded-lg px-2 py-1 text-xs ${here ? "bg-ink-950 font-bold text-white" : done ? "font-semibold text-slate-600" : "text-slate-400"}`}
-            >
-              <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full ${here ? "bg-flare-500" : done ? "bg-ok/15 text-ok" : "ring-1 ring-line"}`}>
-                {done && <Check size={10} strokeWidth={3} />}
-              </span>
-              {s.label}
-            </li>
-          );
-        })}
-      </ol>
-      <p className="mt-3 rounded-xl bg-canvas p-3 text-xs leading-5 text-slate-600">{cur.hint}</p>
-      {next.length > 0 ? (
-        <div className="mt-3 space-y-1.5">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Passa a</p>
-          {next.map((s, i) => (
-            <button
-              key={s.key}
-              onClick={() => onMove(s.key, s.label)}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition ${
-                i === 0 ? "bg-volt-500 text-white shadow-md shadow-volt-500/25 hover:bg-volt-600" : "bg-canvas text-slate-700 hover:bg-slate-100 hover:text-ink-900"
-              }`}
-            >
-              {s.label}
-              <ArrowRight size={14} />
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p className="mt-3 text-xs font-semibold text-slate-500">Fase finale: il workflow è concluso.</p>
-      )}
     </Card>
   );
 }

@@ -182,8 +182,8 @@ func TestAssetRequestApproval(t *testing.T) {
 		t.Fatalf("second answer: %v", err)
 	}
 	got, _ = svc.Get(ctx, tenant, tk.ID)
-	if got.Stage != "fulfillment" {
-		t.Fatalf("stage = %q, want fulfillment", got.Stage)
+	if got.Stage != "triage" {
+		t.Fatalf("stage = %q, want triage", got.Stage)
 	}
 	foundNote := false
 	for _, c := range got.Comments {

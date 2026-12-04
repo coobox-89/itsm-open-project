@@ -43,8 +43,16 @@ function watchErrors(page, allowed = /$^/) {
   return { check: () => expect(errs, "errori in console").toEqual([]) };
 }
 
+// walk applies ticket updates in order through the API, each one must pass.
+async function walk(page, id, steps) {
+  for (const body of steps) {
+    const r = await api(page, "PATCH", "/tickets/" + id, body);
+    expect(r.status, JSON.stringify(body) + " " + JSON.stringify(r.body)).toBe(200);
+  }
+}
+
 async function noHorizontalScroll(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 }
 
-module.exports = { signIn, open, api, watchErrors, noHorizontalScroll };
+module.exports = { signIn, open, api, walk, watchErrors, noHorizontalScroll };
