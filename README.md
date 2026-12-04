@@ -30,7 +30,7 @@ Apri http://localhost:8080. Il compose avvia PostgreSQL, applica le migrazioni, 
 
 Ci si registra con email e password (Argon2id) oppure con Google, Microsoft o GitHub. Chi si registra crea il proprio spazio di lavoro e ne diventa amministratore; una persona può appartenere a più spazi di lavoro. Le sessioni sono token firmati di 8 ore, revocati subito all'uscita o quando si toglie una persona dallo spazio di lavoro.
 
-L'accesso segue la rubrica (Console admin → Persone e ruoli): ogni persona attiva entra nello spazio di lavoro con il suo ruolo, un cambio di ruolo vale dalla richiesta successiva e disattivare una persona le toglie subito l'accesso. L'amministratore invia l'invito con un clic: la persona riceve un link (valido 7 giorni) per scegliere la password, oppure entra con Google, Microsoft o GitHub usando lo stesso indirizzo. Dalla pagina di accesso "Password dimenticata?" manda un link valido un'ora (serve un server SMTP). Lo spazio di lavoro tiene sempre almeno un amministratore attivo.
+L'accesso segue la rubrica (Console admin → Persone e ruoli): ogni persona attiva entra nello spazio di lavoro con il suo ruolo, un cambio di ruolo vale dalla richiesta successiva e disattivare una persona le toglie subito l'accesso. L'amministratore invia l'invito con un clic: la persona riceve un link (valido 7 giorni) per scegliere la password, oppure entra con Google, Microsoft o GitHub usando lo stesso indirizzo. Dalla pagina di accesso "Password dimenticata?" manda un link valido un'ora (serve l'invio email configurato). Lo spazio di lavoro tiene sempre almeno un amministratore attivo.
 
 | Ruolo | Cosa può fare |
 |-------|---------------|
@@ -50,6 +50,7 @@ L'accesso segue la rubrica (Console admin → Persone e ruoli): ogni persona att
 | `ITSM_AUTH_RATE_LIMIT` | tentativi di accesso al minuto per indirizzo (default 20); si alza solo per i test |
 | `ITSM_SMTP_HOST`, `ITSM_SMTP_PORT` | server SMTP per le email dei workflow (porta default 587, STARTTLS se offerto); senza host le email restano leggibili in Console admin → Posta in uscita |
 | `ITSM_SMTP_USER`, `ITSM_SMTP_PASSWORD`, `ITSM_SMTP_FROM` | credenziali e mittente (default l'utente) |
+| `ITSM_MAIL_API`, `ITSM_MAIL_API_KEY`, `ITSM_MAIL_FROM` | in alternativa a SMTP, invio via API HTTPS: `brevo` (default) o `resend`, la chiave API e il mittente (`Alveo <noreply@tuodominio.it>`). Serve dove le porte SMTP sono bloccate, per esempio sul piano gratuito di Render; se impostata ha la precedenza su SMTP |
 
 L'URL di ritorno da registrare presso ogni provider è `<ITSM_PUBLIC_URL>/api/v1/auth/oauth/<provider>/callback`, con `google`, `microsoft` o `github`. Il pulsante di un provider compare solo quando le sue due variabili sono impostate.
 
@@ -111,7 +112,7 @@ internal/xla      punteggio di esperienza
 internal/ai       gateway multi-provider, mascheramento dati, regole locali
 internal/ticket   dominio ticket
 internal/automation workflow personalizzati: grafo, esecuzione, approvazioni, notifiche
-internal/mail     invio email via SMTP
+internal/mail     invio email via SMTP o API HTTPS (Brevo, Resend)
 internal/db       connessione, migrazioni, RLS, audit
 internal/httpapi  API REST /api/v1
 internal/worker   job in background (scadenze SLA)

@@ -168,7 +168,7 @@ func (h *handlers) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	body := fmt.Sprintf("Buongiorno %s,\n\nqualcuno ha chiesto di reimpostare la password del tuo account Alveo.\n\nPer sceglierne una nuova apri questo link entro un'ora:\n%s\n\nSe non sei stato tu, ignora questa email: la password attuale resta valida.\n", name, link)
 	if h.o.Automations == nil || h.o.Automations.Mailer == nil {
 		// Without a mail server the link cannot reach the person: never show it here.
-		slog.Warn("password reset requested but ITSM_SMTP_HOST is not set: the email cannot be delivered")
+		slog.Warn("password reset requested but no email delivery is configured (ITSM_MAIL_API_KEY or ITSM_SMTP_HOST)")
 	} else {
 		to := strings.ToLower(strings.TrimSpace(in.Email))
 		go func() {

@@ -311,7 +311,7 @@ function Outbox() {
       title="Posta in uscita"
       hint={
         data && !data.smtp
-          ? "Nessun server SMTP configurato: le email dei workflow restano qui, leggibili, e non escono. Imposta ITSM_SMTP_HOST per inviarle davvero."
+          ? "Invio email non configurato: le email restano qui, leggibili, e non escono. Imposta ITSM_MAIL_API_KEY (Brevo o Resend) oppure ITSM_SMTP_HOST per inviarle davvero."
           : "Le email inviate dai workflow, con l'esito della consegna."
       }
     >

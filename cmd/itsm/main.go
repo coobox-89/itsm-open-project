@@ -179,18 +179,26 @@ func run(cmd string) error {
 }
 
 // newAutomations runs the workflows of the editor. Emails go out through
-// SMTP when ITSM_SMTP_HOST is set; otherwise they stay in the outbox.
+// an HTTPS email API (ITSM_MAIL_API_KEY) or SMTP (ITSM_SMTP_HOST);
+// otherwise they stay in the outbox.
 func newAutomations(pool *pgxpool.Pool, svc *ticket.Service) *automation.Service {
 	public := os.Getenv("ITSM_PUBLIC_URL")
 	if public == "" {
 		public = os.Getenv("RENDER_EXTERNAL_URL")
 	}
 	a := &automation.Service{Pool: pool, Tickets: svc, PublicURL: public, Now: time.Now, Async: func(f func()) { go f() }}
+	if m, err := mail.APIFromEnv(); err != nil {
+		slog.Error("email API not configured", "err", err)
+	} else if m != nil {
+		a.Mailer = m
+		slog.Info("email delivery configured", "api", m.Provider)
+		return a
+	}
 	if m := mail.FromEnv(); m != nil {
 		a.Mailer = m
 		slog.Info("email delivery configured", "host", m.Host)
 	} else {
-		slog.Info("ITSM_SMTP_HOST not set: emails stay in the outbox of the admin console")
+		slog.Info("no ITSM_MAIL_API_KEY or ITSM_SMTP_HOST: emails stay in the outbox of the admin console")
 	}
 	return a
 }
