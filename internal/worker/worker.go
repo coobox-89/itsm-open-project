@@ -1,6 +1,7 @@
-// Package worker runs background jobs: it watches the SLA of open tickets,
-// closes the tickets whose process closes them after some days and tries
-// again the emails that could not be delivered.
+// Package worker runs background jobs: it reads the mailboxes that open
+// tickets, watches the SLA of open tickets, closes the tickets whose
+// process closes them after some days and tries again the emails that
+// could not be delivered.
 package worker
 
 import (
@@ -21,6 +22,11 @@ type Worker struct {
 	Interval time.Duration
 	// RetryEmails, when set, delivers again the emails that failed.
 	RetryEmails func(ctx context.Context, tenantID string) (int, error)
+	// ReadMail, when set, imports the messages of the tenant's mailboxes,
+	// every MailEvery ticks (default 4: two minutes).
+	ReadMail  func(ctx context.Context, tenantID string) (int, error)
+	MailEvery int
+	ticks     int
 }
 
 // Run blocks until ctx is cancelled.
@@ -53,9 +59,25 @@ func (w *Worker) Tick(ctx context.Context) {
 		slog.Error("worker: tenants", "err", err)
 		return
 	}
+	readMail := false
+	if w.ReadMail != nil {
+		every := w.MailEvery
+		if every <= 0 {
+			every = 4
+		}
+		readMail = w.ticks%every == 0
+		w.ticks++
+	}
 	for _, tenantID := range tenants {
 		if ctx.Err() != nil {
 			return
+		}
+		if readMail {
+			if n, err := w.ReadMail(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("mailbox read failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("emails imported", "tenant", tenantID, "count", n)
+			}
 		}
 		if err := w.scanSLA(ctx, tenantID); err != nil && ctx.Err() == nil {
 			slog.Error("sla scan failed", "tenant", tenantID, "err", err)

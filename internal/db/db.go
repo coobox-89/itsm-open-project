@@ -53,7 +53,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	defer func() { _, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock(727001)") }()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	return goose.UpContext(ctx, sqlDB, "migrations")
+	// Migrations of work done in parallel may be merged in any order: one
+	// numbered below the latest applied still runs.
+	return goose.UpContext(ctx, sqlDB, "migrations", goose.WithAllowMissing())
 }
 
 // InTenant runs fn in a transaction scoped to one tenant: the role is

@@ -35,7 +35,9 @@ type Person struct {
 	Active bool     `json:"active"`
 	// Manager names the person who approves this person's requests.
 	Manager string `json:"manager"`
-	Open    int    `json:"open"` // open tickets assigned to this person
+	// Organization is the customer company of a requester.
+	Organization string `json:"organization"`
+	Open         int    `json:"open"` // open tickets assigned to this person
 	// Access tells whether the person can sign in: "active", "invited"
 	// (no password yet) or "none". It is filled by the API, never saved.
 	Access      string     `json:"access,omitempty"`
@@ -171,7 +173,7 @@ func (s *Service) DeleteCategory(ctx context.Context, tenantID, actor, id string
 func (s *Service) People(ctx context.Context, tenantID string) ([]Person, error) {
 	out := []Person{}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.email, p.role, p.team, p.skills, p.active, p.manager,
+		rows, err := tx.Query(ctx, `SELECT p.id, p.name, p.email, p.role, p.team, p.skills, p.active, p.manager, p.organization,
 				(SELECT count(*) FROM tickets t WHERE t.assignee = p.name AND t.status NOT IN ('resolved', 'closed'))
 			FROM people p ORDER BY p.role, p.name`)
 		if err != nil {
@@ -180,7 +182,7 @@ func (s *Service) People(ctx context.Context, tenantID string) ([]Person, error)
 		defer rows.Close()
 		for rows.Next() {
 			var p Person
-			if err := rows.Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager, &p.Open); err != nil {
+			if err := rows.Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager, &p.Organization, &p.Open); err != nil {
 				return err
 			}
 			out = append(out, p)
@@ -195,7 +197,11 @@ func (p *Person) normalize() error {
 	p.Email = strings.ToLower(strings.TrimSpace(p.Email))
 	p.Team = strings.TrimSpace(p.Team)
 	p.Manager = strings.TrimSpace(p.Manager)
+	p.Organization = strings.TrimSpace(p.Organization)
 	p.Access, p.LastLoginAt = "", nil
+	if len(p.Organization) > 120 {
+		return ValidationError{"il nome dell'azienda è troppo lungo"}
+	}
 	if len(p.Manager) > 120 {
 		return ValidationError{"il nome del responsabile è troppo lungo"}
 	}
@@ -233,8 +239,8 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
 		if p.ID == "" {
-			err = tx.QueryRow(ctx, `INSERT INTO people (tenant_id, name, email, role, team, skills, active, manager) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-				tenantID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager).Scan(&p.ID)
+			err = tx.QueryRow(ctx, `INSERT INTO people (tenant_id, name, email, role, team, skills, active, manager, organization) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+				tenantID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager, p.Organization).Scan(&p.ID)
 		} else {
 			if !looksLikeUUID(p.ID) {
 				return ErrNotFound
@@ -245,8 +251,8 @@ func (s *Service) SavePerson(ctx context.Context, tenantID, actor string, p Pers
 				return ErrNotFound
 			}
 			if err == nil {
-				_, err = tx.Exec(ctx, `UPDATE people SET name = $2, email = $3, role = $4, team = $5, skills = $6, active = $7, manager = $8 WHERE id = $1`,
-					p.ID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager)
+				_, err = tx.Exec(ctx, `UPDATE people SET name = $2, email = $3, role = $4, team = $5, skills = $6, active = $7, manager = $8, organization = $9 WHERE id = $1`,
+					p.ID, p.Name, p.Email, p.Role, p.Team, p.Skills, p.Active, p.Manager, p.Organization)
 			}
 			if err == nil && old != p.Name {
 				// Keep assigned tickets and swarms attached to the renamed person.
@@ -274,8 +280,8 @@ func (s *Service) Person(ctx context.Context, tenantID, id string) (Person, erro
 		return p, ErrNotFound
 	}
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id, name, email, role, team, skills, active, manager FROM people WHERE id = $1`, id).
-			Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager)
+		err := tx.QueryRow(ctx, `SELECT id, name, email, role, team, skills, active, manager, organization FROM people WHERE id = $1`, id).
+			Scan(&p.ID, &p.Name, &p.Email, &p.Role, &p.Team, &p.Skills, &p.Active, &p.Manager, &p.Organization)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
