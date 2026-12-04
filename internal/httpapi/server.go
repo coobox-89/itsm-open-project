@@ -160,6 +160,14 @@ func New(o Options) http.Handler {
 				r.Post("/tickets/{id}/time", h.addTime)
 				r.Delete("/time/{id}", h.deleteTime)
 				r.Get("/reports/time", h.timeReport)
+				r.Post("/tickets/{id}/follow", h.follow)
+				r.Post("/tickets/{id}/presence", h.presence)
+				r.Delete("/tickets/{id}/presence", h.leavePresence)
+				r.Post("/tickets/{id}/checklist", h.addChecklist)
+				r.Post("/tickets/{id}/checklist/templates/{template}", h.applyChecklistTemplate)
+				r.Patch("/checklist/{id}", h.checkItem)
+				r.Delete("/checklist/{id}", h.deleteItem)
+				r.Get("/checklist-templates", h.listChecklistTemplates)
 				r.Group(func(r chi.Router) {
 					r.Use(h.modules)
 					r.Get("/tickets/{id}/cmdb", h.ticketLinks)
@@ -226,6 +234,9 @@ func New(o Options) http.Handler {
 				r.Post("/macros", h.saveMacro)
 				r.Put("/macros/{id}", h.saveMacro)
 				r.Delete("/macros/{id}", h.deleteMacro)
+				r.Post("/checklist-templates", h.saveChecklistTemplate)
+				r.Put("/checklist-templates/{id}", h.saveChecklistTemplate)
+				r.Delete("/checklist-templates/{id}", h.deleteChecklistTemplate)
 				r.Get("/signatures", h.listSignatures)
 				r.Post("/signatures", h.saveSignature)
 				r.Put("/signatures/{id}", h.saveSignature)
@@ -573,7 +584,7 @@ func forRole(p auth.Principal, t ticket.Ticket) ticket.Ticket {
 	if p.Can(auth.RoleAgent) {
 		return t
 	}
-	t.Links, t.Tags = nil, []string{}
+	t.Links, t.Tags, t.Followers, t.Checklist = nil, []string{}, nil, nil
 	if t.Comments == nil {
 		return t
 	}

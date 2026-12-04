@@ -88,6 +88,8 @@ export interface Ticket {
   links?: TicketLink[];
   attachments?: Attachment[];
   timeSpent?: number;
+  followers?: string[];
+  checklist?: ChecklistItem[];
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -679,6 +681,28 @@ export const auth = {
   twoFactorDisable: (code: string) => call<void>("POST", "/auth/2fa/disable", { code }),
 };
 
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  doneBy?: string;
+  doneAt?: string;
+}
+export interface ChecklistTemplate {
+  id: string;
+  name: string;
+  ticketType: "" | "incident" | "request" | "problem" | "change";
+  category: string;
+  items: string[];
+  auto: boolean;
+  updatedAt?: string;
+}
+export interface Viewer {
+  person: string;
+  editing: boolean;
+  seenAt: string;
+}
+
 export interface TimeEntry {
   id: string;
   ticketId: string;
@@ -832,6 +856,17 @@ export const api = {
   saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
   deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
   inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
+  follow: (id: string, on: boolean) => call<{ followers: string[] }>("POST", `/tickets/${id}/follow`, { on }).then((r) => r.followers),
+  presence: (id: string, editing: boolean) => call<{ viewers: Viewer[] }>("POST", `/tickets/${id}/presence`, { editing }).then((r) => r.viewers),
+  leave: (id: string) => call<void>("DELETE", `/tickets/${id}/presence`),
+  addChecklist: (id: string, items: string[]) => call<Items<ChecklistItem>>("POST", `/tickets/${id}/checklist`, { items }).then((r) => r.items),
+  applyChecklist: (id: string, template: string) => call<Items<ChecklistItem>>("POST", `/tickets/${id}/checklist/templates/${template}`).then((r) => r.items),
+  checkItem: (id: string, done: boolean) => call<ChecklistItem>("PATCH", `/checklist/${id}`, { done }),
+  deleteItem: (id: string) => call<void>("DELETE", `/checklist/${id}`),
+  checklistTemplates: () => call<Items<ChecklistTemplate>>("GET", "/checklist-templates").then((r) => r.items),
+  saveChecklistTemplate: (c: Omit<ChecklistTemplate, "id" | "updatedAt">, id?: string) =>
+    id ? call<ChecklistTemplate>("PUT", `/admin/checklist-templates/${id}`, c) : call<ChecklistTemplate>("POST", "/admin/checklist-templates", c),
+  deleteChecklistTemplate: (id: string) => call<void>("DELETE", `/admin/checklist-templates/${id}`),
   timeEntries: (id: string) => call<{ items: TimeEntry[]; total: number }>("GET", `/tickets/${id}/time`),
   addTime: (id: string, t: { minutes: number; billable?: boolean; workDate?: string; note?: string }) => call<TimeEntry>("POST", `/tickets/${id}/time`, t),
   deleteTime: (id: string) => call<void>("DELETE", `/time/${id}`),

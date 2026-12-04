@@ -1340,6 +1340,34 @@ paths:
       responses:
         "204": { description: Eliminata }
         "404": { $ref: "#/components/responses/Error" }
+  /admin/checklist-templates:
+    post:
+      summary: Crea un modello di checklist
+      operationId: createChecklistTemplate
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/checklist-templates/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un modello di checklist
+      operationId: updateChecklistTemplate
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un modello (le checklist già sui ticket restano)
+      operationId: deleteChecklistTemplate
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
   /admin/signatures:
     get:
       summary: Firme per gruppo (admin)
@@ -1595,6 +1623,87 @@ paths:
       responses:
         "204": { description: Tolta }
         "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/follow:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Segue o smette di seguire il ticket (agente)
+      operationId: follow
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { on: { type: boolean } } } } }
+      responses:
+        "200":
+          description: Chi segue il ticket
+          content: { application/json: { schema: { type: object, properties: { followers: { type: array, items: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/presence:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Segnala che il ticket è aperto (e se si sta scrivendo) e restituisce chi altro lo ha aperto
+      operationId: presence
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { editing: { type: boolean } } } } }
+      responses:
+        "200":
+          description: Le altre persone sul ticket negli ultimi 45 secondi
+          content: { application/json: { schema: { type: object, properties: { viewers: { type: array, items: { $ref: "#/components/schemas/Viewer" } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Lascia il ticket
+      operationId: leavePresence
+      responses:
+        "204": { description: Fatto }
+  /tickets/{id}/checklist:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Aggiunge punti alla checklist del ticket
+      operationId: addChecklist
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { type: string, maxLength: 300 } } } } } }
+      responses:
+        "200": { $ref: "#/components/responses/Checklist" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/checklist/templates/{template}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: template, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Copia i punti di un modello nella checklist del ticket
+      operationId: applyChecklistTemplate
+      responses:
+        "200": { $ref: "#/components/responses/Checklist" }
+        "404": { $ref: "#/components/responses/Error" }
+  /checklist/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      summary: Spunta o toglie la spunta a un punto
+      operationId: checkItem
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { done: { type: boolean } } } } }
+      responses:
+        "200": { description: Il punto, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Toglie un punto dalla checklist
+      operationId: deleteItem
+      responses:
+        "204": { description: Tolto }
+        "404": { $ref: "#/components/responses/Error" }
+  /checklist-templates:
+    get:
+      summary: Modelli di checklist (agente)
+      operationId: listChecklistTemplates
+      responses:
+        "200":
+          description: Modelli
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ChecklistTemplate" } } } } } }
   /reports/time:
     get:
       summary: Tempo lavorato in un periodo per ticket e persona; format=csv lo scarica
@@ -1819,6 +1928,9 @@ components:
               model: { type: string }
               active: { type: boolean }
   responses:
+    Checklist:
+      description: La checklist del ticket
+      content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" } } } } } }
     CIDetail:
       description: Configuration item
       content: { application/json: { schema: { $ref: "#/components/schemas/CIDetail" } } }
@@ -2323,6 +2435,8 @@ components:
         category: { type: string }
         priority: { type: integer, minimum: 1, maximum: 4 }
         timeSpent: { type: integer, description: Minuti di lavoro registrati (solo nel dettaglio) }
+        followers: { type: array, items: { type: string }, description: Chi segue il ticket (solo nel dettaglio, per lo staff) }
+        checklist: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" }, description: Checklist (solo nel dettaglio, per lo staff) }
         status: { $ref: "#/components/schemas/Status" }
         stage: { type: string, description: Fase del workflow nel modello attivo }
         assignee: { type: string }
@@ -2653,6 +2767,31 @@ components:
         setOrganization: { type: string }
         addTags: { type: array, items: { type: string } }
         active: { type: boolean }
+    Viewer:
+      type: object
+      properties:
+        person: { type: string }
+        editing: { type: boolean, description: Sta scrivendo una risposta o una nota }
+        seenAt: { type: string, format: date-time }
+    ChecklistItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        done: { type: boolean }
+        doneBy: { type: string }
+        doneAt: { type: string, format: date-time }
+    ChecklistTemplate:
+      type: object
+      required: [name, items]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 120 }
+        ticketType: { type: string, enum: ["", incident, request, problem, change] }
+        category: { type: string }
+        items: { type: array, items: { type: string, maxLength: 300 }, maxItems: 100 }
+        auto: { type: boolean, description: Aggiunto da solo ai nuovi ticket del tipo e della categoria }
+        updatedAt: { type: string, format: date-time, readOnly: true }
     TimeEntry:
       type: object
       properties:

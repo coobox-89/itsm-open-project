@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Loader2, Pencil, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
-import { api, type CannedResponse, type InboundEntry, type Macro, type MacroActions, type Mailbox, type MailFilter, type Organization, type Signature } from "./api";
+import { api, type CannedResponse, type ChecklistTemplate, type InboundEntry, type Macro, type MacroActions, type Mailbox, type MailFilter, type Organization, type Signature } from "./api";
 import { Section, Toggle } from "./Admin";
 import { describeMacro, forgetOrganizations, OrganizationSelect } from "./desk";
 import { useStore } from "./store";
@@ -183,6 +183,7 @@ export function DeskTools() {
       <Responses />
       <Macros />
       <Signatures />
+      <Checklists />
       <RenameTag />
     </>
   );
@@ -435,6 +436,80 @@ function Signatures() {
   );
 }
 
+const typeWord: Record<string, string> = { "": "Tutti i tipi", incident: "Incident", request: "Service request", problem: "Problem", change: "Change" };
+
+function Checklists() {
+  const { categories } = useStore();
+  const [list, reload] = useList(api.checklistTemplates);
+  const [edit, setEdit] = useState<(Partial<ChecklistTemplate> & { text?: string }) | null>(null);
+  const [busy, run] = useAction();
+  const save = async () => {
+    if (!edit) return;
+    const c = {
+      name: edit.name ?? "",
+      ticketType: edit.ticketType ?? "",
+      category: edit.category ?? "",
+      items: (edit.text ?? edit.items?.join("\n") ?? "").split("\n"),
+      auto: edit.auto ?? false,
+    };
+    if (await run(() => api.saveChecklistTemplate(c, edit.id), "Modello salvato")) {
+      setEdit(null);
+      void reload();
+    }
+  };
+  return (
+    <Section
+      title="Modelli di checklist"
+      hint="I passi che si ripetono (un nuovo dipendente, un cambio pianificato). Si aggiungono al ticket con un clic, oppure da soli ai nuovi ticket del tipo e della categoria scelti."
+      i={3}
+    >
+      <div className="mb-4 flex justify-end">
+        <Button onClick={() => setEdit({ ticketType: "", auto: false })}>
+          <Plus size={16} /> Nuovo modello
+        </Button>
+      </div>
+      {edit && (
+        <EditBox onCancel={() => setEdit(null)} onSave={save} busy={busy}>
+          <Field label="Nome" wide>
+            <input className={inputClass} value={edit.name ?? ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Arrivo di un nuovo dipendente" />
+          </Field>
+          <Field label="Tipo di ticket">
+            <select className={inputClass} value={edit.ticketType ?? ""} onChange={(e) => setEdit({ ...edit, ticketType: e.target.value as ChecklistTemplate["ticketType"] })}>
+              {Object.entries(typeWord).map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Categoria">
+            <select className={inputClass} value={edit.category ?? ""} onChange={(e) => setEdit({ ...edit, category: e.target.value })}>
+              <option value="">Tutte le categorie</option>
+              {categories.map((c) => (
+                <option key={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Punti" hint="Uno per riga, fino a 100." wide>
+            <textarea rows={6} className={inputClass} value={edit.text ?? edit.items?.join("\n") ?? ""} onChange={(e) => setEdit({ ...edit, text: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Toggle on={edit.auto ?? false} onChange={(v) => setEdit({ ...edit, auto: v })} label="Aggiungi da solo ai nuovi ticket" hint="Ogni ticket nuovo del tipo e della categoria scelti parte con questa checklist." />
+          </div>
+        </EditBox>
+      )}
+      <SimpleList
+        list={list}
+        empty="Nessun modello."
+        title={(c) => c.name}
+        sub={(c) => `${c.items.length} punti · ${typeWord[c.ticketType]}${c.category ? " · " + c.category : ""}${c.auto ? " · automatico" : ""}`}
+        onEdit={setEdit}
+        onDelete={async (c) => window.confirm("Eliminare il modello? Le checklist già sui ticket restano.") && (await run(() => api.deleteChecklistTemplate(c.id), "Modello eliminato")) && void reload()}
+      />
+    </Section>
+  );
+}
+
 function RenameTag() {
   const [tags, setTags] = useState<{ name: string; count: number }[]>([]);
   const [from, setFrom] = useState("");
@@ -445,7 +520,7 @@ function RenameTag() {
     void load();
   }, []);
   return (
-    <Section title="Tag" hint="I tag nascono dai ticket. Qui puoi rinominarne uno o unirlo a un altro su tutti i ticket." i={3}>
+    <Section title="Tag" hint="I tag nascono dai ticket. Qui puoi rinominarne uno o unirlo a un altro su tutti i ticket." i={4}>
       {tags.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-1.5">
           {tags.map((t) => (

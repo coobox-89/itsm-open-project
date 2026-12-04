@@ -83,6 +83,10 @@ type Ticket struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// TimeSpent is the time worked on the ticket, in minutes (detail only).
 	TimeSpent int `json:"timeSpent"`
+	// Followers hear about every change; Checklist are the steps to do
+	// (detail only).
+	Followers []string        `json:"followers,omitempty"`
+	Checklist []ChecklistItem `json:"checklist,omitempty"`
 
 	sentiment *float64
 }
@@ -152,6 +156,8 @@ type Event struct {
 	Comment *Comment
 	// FromRequester marks a comment written by the requester.
 	FromRequester bool
+	// Mentions are the people named with @ in the comment.
+	Mentions []string
 }
 
 // Ticket events.
@@ -364,6 +370,9 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 			if _, err := insertFile(ctx, tx, tenantID, t.ID, nil, actor, false, f); err != nil {
 				return err
 			}
+		}
+		if err := autoChecklists(ctx, tx, tenantID, t); err != nil {
+			return err
 		}
 		t.History = []StatusEvent{{Status: first.Status, Stage: first.Key, At: t.CreatedAt}}
 		t.Swarm = []string{}

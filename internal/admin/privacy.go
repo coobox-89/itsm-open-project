@@ -119,6 +119,9 @@ func (s *Service) ForgetPerson(ctx context.Context, tenantID, actor, id string) 
 		for _, q := range []string{
 			`UPDATE time_entries SET person = $3 WHERE person = $1 AND $2 <> ''`,
 			`DELETE FROM ticket_swarm WHERE member = $1 AND $2 <> '' AND $3 <> ''`,
+			`DELETE FROM ticket_followers WHERE person = $1 AND $2 <> '' AND $3 <> ''`,
+			`DELETE FROM ticket_presence WHERE person = $1 AND $2 <> '' AND $3 <> ''`,
+			`UPDATE ticket_checklist SET done_by = $3 WHERE done_by = $1 AND $2 <> ''`,
 			`DELETE FROM notifications WHERE lower(recipient) = $2 AND $1 <> '' AND $3 <> ''`,
 			`UPDATE approvals SET approver_name = CASE WHEN approver_name = $1 THEN $3 ELSE approver_name END, approver_email = $3 WHERE lower(approver_email) = $2`,
 			`UPDATE people SET manager = '' WHERE manager = $1 AND $2 <> '' AND $3 <> ''`,

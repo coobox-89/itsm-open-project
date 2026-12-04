@@ -1041,6 +1041,8 @@ const actionLabel: Record<string, string> = {
   "auth.2fa_enabled": "ha attivato la verifica in due passaggi",
   "auth.2fa_disabled": "ha disattivato la verifica in due passaggi",
   "auth.2fa_reset": "ha azzerato la verifica in due passaggi",
+  "checklist.saved": "ha salvato un modello di checklist",
+  "checklist.deleted": "ha eliminato un modello di checklist",
 };
 
 function Audit() {

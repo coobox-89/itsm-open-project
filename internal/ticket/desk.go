@@ -503,6 +503,12 @@ func loadFull(ctx context.Context, tx pgx.Tx, t *Ticket) error {
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(minutes), 0) FROM time_entries WHERE ticket_id = $1`, t.ID).Scan(&t.TimeSpent); err != nil {
 		return err
 	}
+	if t.Followers, err = followers(ctx, tx, t.ID); err != nil {
+		return err
+	}
+	if t.Checklist, err = checklist(ctx, tx, t.ID); err != nil {
+		return err
+	}
 	return loadLinks(ctx, tx, t)
 }
 
