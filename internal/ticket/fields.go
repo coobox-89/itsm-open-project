@@ -195,8 +195,17 @@ var (
 
 // cleanField validates one value written by a person and returns it in its
 // stored form.
-func cleanField(typ, key, value string) (string, error) {
+func cleanField(typ, key, value string, extra ...FieldDef) (string, error) {
 	d, ok := fieldDef(typ, key)
+	for _, e := range extra {
+		if !ok && e.Key == key {
+			d, ok = e, true
+		}
+	}
+	if !ok && strings.HasPrefix(key, "x_") && strings.TrimSpace(value) == "" {
+		// A value of a field removed since can always be cleared.
+		return "", nil
+	}
 	if !ok || d.Kind == KindSystem {
 		return "", ValidationError{fmt.Sprintf("il campo %q non esiste per questo tipo di ticket", key)}
 	}
@@ -269,7 +278,8 @@ func cleanField(typ, key, value string) (string, error) {
 
 // MergeFields validates changes and applies them to the current values; an
 // empty value removes the field. It returns the merged fields.
-func MergeFields(typ string, cur, in map[string]string) (map[string]string, error) {
+// Extra are the tenant's own fields of the type.
+func MergeFields(typ string, cur, in map[string]string, extra ...FieldDef) (map[string]string, error) {
 	out := map[string]string{}
 	for k, v := range cur {
 		out[k] = v
@@ -278,7 +288,7 @@ func MergeFields(typ string, cur, in map[string]string) (map[string]string, erro
 		return nil, ValidationError{"troppi campi in una sola modifica"}
 	}
 	for k, v := range in {
-		clean, err := cleanField(typ, k, v)
+		clean, err := cleanField(typ, k, v, extra...)
 		if err != nil {
 			return nil, err
 		}

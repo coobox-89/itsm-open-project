@@ -1,10 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Bot, Building2, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
+import { ArrowRight, Bot, Building, Building2, Download, KeyRound, ListPlus, Lock, PlugZap, UserX, MailOpen, MessageSquareText, Inbox, Sparkle, Clock, HeartHandshake, Hexagon, Layers, Pencil, Plus, ScrollText, ShieldCheck, Tags, Trash2, Users, Workflow as WorkflowIcon } from "lucide-react";
 import { api, type Automation, type AutomationTemplate, type OutboundEmail, type AuditEvent, type Category, type Person, type Role, type Settings, type SystemInfo, type TicketType, type WorkflowMode, type Workflows } from "./api";
 import { AIProviders } from "./AIProviders";
 import { useStore } from "./store";
 import { Avatar, Button, Card, formatDate, formatMinutes, inputClass, stagger, timeAgo } from "./ui";
 import { nodeMeta } from "./flow";
+import { OrganizationSelect } from "./desk";
+import { Companies, DeskTools, MailIn } from "./AdminDesk";
+import { Integrations, Privacy } from "./AdminOps";
+import { Alarms, CustomFields, SLAPlans } from "./AdminService";
 
 // The canvas library is loaded only when the editor opens.
 const WorkflowEditor = lazy(() => import("./WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
@@ -15,9 +19,15 @@ const tabs = [
   { id: "sla", label: "Orari e SLA", icon: Clock },
   { id: "xla", label: "Esperienza (XLA)", icon: HeartHandshake },
   { id: "workflow", label: "Workflow", icon: WorkflowIcon },
+  { id: "aziende", label: "Aziende clienti", icon: Building },
+  { id: "risposte", label: "Risposte e macro", icon: MessageSquareText },
+  { id: "arrivo", label: "Posta in arrivo", icon: MailOpen },
   { id: "posta", label: "Posta in uscita", icon: Inbox },
   { id: "categorie", label: "Categorie", icon: Tags },
+  { id: "campi", label: "Campi personalizzati", icon: ListPlus },
   { id: "persone", label: "Persone e ruoli", icon: Users },
+  { id: "integrazioni", label: "Integrazioni", icon: PlugZap },
+  { id: "privacy", label: "Privacy e conservazione", icon: Lock },
   { id: "assistente", label: "Assistente AI", icon: Bot },
   { id: "audit", label: "Registro attività", icon: ScrollText },
 ];
@@ -54,7 +64,7 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
   };
 
   const current = tabs.find((t) => t.id === tab) ?? tabs[0]!;
-  const usesSettings = ["generale", "sla", "xla", "workflow", "assistente"].includes(current.id);
+  const usesSettings = ["generale", "sla", "xla", "workflow", "assistente", "privacy"].includes(current.id);
 
   // The editor needs the whole width of the page.
   if (current.id === "workflow" && sub.startsWith("processo/")) {
@@ -106,6 +116,8 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
           {usesSettings && !settings && <div className="ai-shimmer h-72 rounded-2xl" />}
           {settings && current.id === "generale" && <General s={settings} set={setSettings} />}
           {settings && current.id === "sla" && <Hours s={settings} set={setSettings} />}
+          {settings && current.id === "sla" && <SLAPlans />}
+          {current.id === "campi" && <CustomFields />}
           {settings && current.id === "xla" && <Experience s={settings} set={setSettings} />}
           {settings && current.id === "workflow" && <WorkflowSettings s={settings} set={setSettings} />}
           {settings && current.id === "assistente" && <Assistant s={settings} set={setSettings} />}
@@ -113,6 +125,12 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
           {current.id === "persone" && <People />}
           {current.id === "audit" && <Audit />}
           {current.id === "posta" && <Outbox />}
+          {current.id === "aziende" && <Companies />}
+          {current.id === "risposte" && <DeskTools />}
+          {current.id === "arrivo" && <MailIn />}
+          {current.id === "integrazioni" && <Integrations />}
+          {current.id === "integrazioni" && <Alarms />}
+          {settings && current.id === "privacy" && <Privacy s={settings} set={setSettings} />}
 
           {usesSettings && settings && (
             <div
@@ -141,7 +159,7 @@ export function Admin({ tab = "generale", sub = "" }: { tab?: string; sub?: stri
 
 type Edit = { s: Settings; set: (s: Settings) => void };
 
-function Section({ title, hint, children, i = 0 }: { title: string; hint?: string; children: ReactNode; i?: number }) {
+export function Section({ title, hint, children, i = 0 }: { title: string; hint?: string; children: ReactNode; i?: number }) {
   return (
     <Card className="animate-rise p-6" style={stagger(i, 70)}>
       <h2 className="text-base font-bold">{title}</h2>
@@ -151,7 +169,7 @@ function Section({ title, hint, children, i = 0 }: { title: string; hint?: strin
   );
 }
 
-function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
     <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl p-3 transition hover:bg-canvas">
       <span>
@@ -736,6 +754,18 @@ function People() {
   const { people, refreshMeta, toast } = useStore();
   const [edit, setEdit] = useState<(Partial<Person> & { skillsText?: string }) | null>(null);
   const [invite, setInvite] = useState<{ name: string; link: string; delivery: string } | null>(null);
+  const [forget, setForget] = useState<Person | null>(null);
+  const [typed, setTyped] = useState("");
+
+  const act = async (p: () => Promise<unknown>, ok: string) => {
+    try {
+      await p();
+      toast(ok);
+      void refreshMeta();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
 
   const sendInvite = async (p: Person) => {
     try {
@@ -760,6 +790,7 @@ function People() {
           skills: (edit.skillsText ?? edit.skills?.join(", ") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
           active: edit.active ?? true,
           manager: edit.manager ?? "",
+          organization: edit.role === "requester" ? edit.organization ?? "" : "",
         },
         edit.id,
       );
@@ -783,6 +814,38 @@ function People() {
             <Button variant="ghost" onClick={() => setInvite(null)}>Chiudi</Button>
           </div>
         </div>
+      )}
+      {forget && (
+        <form
+          className="mb-4 animate-rise rounded-2xl bg-rose-50 p-4 text-sm ring-1 ring-rose-200"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const r = await api.forgetPerson(forget.id);
+              toast(`${forget.name} cancellata: ora è «${r.label}» in ${r.tickets} ticket e ${r.messages} messaggi`);
+              setForget(null);
+              setTyped("");
+              void refreshMeta();
+            } catch (err) {
+              toast((err as Error).message, "error");
+            }
+          }}
+        >
+          <p className="font-bold text-rose-900">Cancellare {forget.name} (diritto all'oblio)?</p>
+          <p className="mt-1 text-rose-800">
+            La persona esce dalla rubrica e perde l'accesso. Nome ed email diventano un'etichetta anonima in ticket, messaggi, tempo, approvazioni ed email; i ticket
+            restano per le statistiche. Non si può annullare: scarica prima i dati se servono.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`Scrivi ${forget.name} per confermare`} aria-label="Conferma il nome" className={`${inputClass} max-w-xs`} />
+            <Button type="submit" disabled={typed.trim() !== forget.name} className="!bg-none !bg-breach">
+              Cancella definitivamente
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setForget(null)}>
+              Annulla
+            </Button>
+          </div>
+        </form>
       )}
       <div className="mb-4 flex justify-end">
         <Button onClick={() => setEdit({ role: "agent", active: true })}>
@@ -826,6 +889,11 @@ function People() {
             </select>
             <span className="mt-1 block text-xs font-normal text-slate-400">Approva le richieste di questa persona nei processi.</span>
           </label>
+          {edit.role === "requester" && (
+            <div className="sm:col-span-2">
+              <OrganizationSelect value={edit.organization ?? ""} onChange={(v) => setEdit({ ...edit, organization: v })} />
+            </div>
+          )}
           <div className="sm:col-span-2">
             <Toggle on={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} label="Account attivo" hint="Una persona attiva entra in Alveo con il suo ruolo; disattivarla le toglie l'accesso e la toglie dagli assegnatari." />
           </div>
@@ -873,7 +941,7 @@ function People() {
                   <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${roleTone[p.role]}`}>{roleLabel[p.role]}</span>
                 </td>
                 <td className="py-3">
-                  <p className="font-medium">{p.team || "–"}</p>
+                  <p className="font-medium">{p.role === "requester" ? p.organization || "–" : p.team || "–"}</p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {p.skills.map((s) => (
                       <span key={s} className="rounded-md bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
@@ -886,9 +954,38 @@ function People() {
                   <AccessBadge p={p} onInvite={() => void sendInvite(p)} />
                 </td>
                 <td className="tabular py-3 text-right font-bold">{p.role === "requester" ? "–" : p.open}</td>
-                <td className="px-6 py-3 text-right">
+                <td className="whitespace-nowrap px-6 py-3 text-right">
+                  {p.twoFactor && (
+                    <button
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900"
+                      aria-label={`Azzera la verifica in due passaggi di ${p.name}`}
+                      title="Azzera la verifica in due passaggi (telefono perso)"
+                      onClick={() => void act(() => api.resetTwoFactor(p.id), `Verifica in due passaggi azzerata per ${p.name}`)}
+                    >
+                      <KeyRound size={15} />
+                    </button>
+                  )}
+                  <button
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900"
+                    aria-label={`Scarica i dati di ${p.name}`}
+                    title="Scarica i dati della persona (accesso e portabilità)"
+                    onClick={() => void act(() => api.exportPerson(p.id), `Dati di ${p.name} scaricati`)}
+                  >
+                    <Download size={15} />
+                  </button>
                   <button className="rounded-lg p-1.5 text-slate-400 hover:bg-canvas hover:text-ink-900" aria-label="Modifica" onClick={() => setEdit(p)}>
                     <Pencil size={15} />
+                  </button>
+                  <button
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-breach"
+                    aria-label={`Cancella ${p.name}`}
+                    title="Cancella la persona (diritto all'oblio)"
+                    onClick={() => {
+                      setForget(p);
+                      setTyped("");
+                    }}
+                  >
+                    <UserX size={15} />
                   </button>
                 </td>
               </tr>
@@ -907,6 +1004,7 @@ function AccessBadge({ p, onInvite }: { p: Person; onInvite: () => void }) {
       {p.access === "active" ? (
         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
           Attivo{p.lastLoginAt ? ` · ${timeAgo(p.lastLoginAt)}` : ""}
+          {p.twoFactor ? " · 2 passaggi" : ""}
         </span>
       ) : (
         <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">Da invitare</span>
@@ -935,6 +1033,25 @@ const actionLabel: Record<string, string> = {
   "category.saved": "ha salvato una categoria",
   "category.deleted": "ha eliminato una categoria",
   "person.saved": "ha salvato una persona",
+  "person.exported": "ha scaricato i dati di una persona",
+  "person.forgotten": "ha cancellato una persona (oblio)",
+  "retention.applied": "ha eliminato i dati scaduti",
+  "ticket.time_added": "ha registrato del tempo",
+  "ticket.time_removed": "ha tolto del tempo registrato",
+  "webhook.saved": "ha salvato un webhook",
+  "webhook.deleted": "ha eliminato un webhook",
+  "webhook.secret_renewed": "ha rinnovato il segreto di un webhook",
+  "api_token.created": "ha creato un token API",
+  "api_token.revoked": "ha revocato un token API",
+  "auth.2fa_enabled": "ha attivato la verifica in due passaggi",
+  "auth.2fa_disabled": "ha disattivato la verifica in due passaggi",
+  "auth.2fa_reset": "ha azzerato la verifica in due passaggi",
+  "checklist.saved": "ha salvato un modello di checklist",
+  "checklist.deleted": "ha eliminato un modello di checklist",
+  "custom_field.saved": "ha salvato un campo personalizzato",
+  "custom_field.deleted": "ha eliminato un campo personalizzato",
+  "sla_plan.saved": "ha salvato un piano SLA",
+  "sla_plan.deleted": "ha eliminato un piano SLA",
 };
 
 function Audit() {

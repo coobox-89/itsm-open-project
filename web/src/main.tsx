@@ -8,14 +8,15 @@ import { PublicApproval } from "./Approvals";
 import { StoreProvider } from "./store";
 
 // #/oauth?token=…&expires_in=… (or ?error=…) comes back from Google, Microsoft or GitHub.
-function consumeOAuth(): { error: string } {
+// With the two-step verification on, ?mfa=… asks for the code of the app first.
+function consumeOAuth(): { error: string; mfa: string } {
   const [path, query] = window.location.hash.replace(/^#\/?/, "").split("?");
-  if (path !== "oauth") return { error: "" };
+  if (path !== "oauth") return { error: "", mfa: "" };
   const q = new URLSearchParams(query || "");
   const token = q.get("token");
   if (token) saveToken(token, Number(q.get("expires_in") || 1800));
   history.replaceState(null, "", window.location.pathname + "#/");
-  return { error: q.get("error") || "" };
+  return { error: q.get("error") || "", mfa: q.get("mfa") || "" };
 }
 const OAUTH = consumeOAuth();
 
@@ -61,7 +62,7 @@ function Root() {
   // An invite or a password reset opens the form to choose the password.
   const password = hash.match(/^#\/password\/([^/?]+)/);
   if (password) return <Login key={password[1]} onSignedIn={signedIn} notice="" passwordToken={decodeURIComponent(password[1]!)} />;
-  if (!token) return <Login onSignedIn={signedIn} notice={notice} />;
+  if (!token) return <Login onSignedIn={signedIn} notice={notice} mfaToken={OAUTH.mfa} />;
   return (
     <StoreProvider key={token}>
       <App onSwitched={signedIn} />

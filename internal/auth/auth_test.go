@@ -256,3 +256,96 @@ func unescape(t *testing.T, s string) string {
 	}
 	return v
 }
+
+func TestTwoFactorAndAPITokens(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	email := uniqueEmail()
+	reg, err := s.Register(ctx, RegisterInput{Name: "Sara Blu", Email: email, Password: "una password lunga", Organization: "Due passi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Authenticate(ctx, reg.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	s.Now = func() time.Time { return now }
+	setup, err := s.SetupTwoFactor(ctx, p)
+	if err != nil || !strings.HasPrefix(setup.URI, "otpauth://totp/") || !strings.HasPrefix(setup.QR, "data:image/png;base64,") {
+		t.Fatalf("setup: %+v %v", setup, err)
+	}
+	if _, err := s.EnableTwoFactor(ctx, p, "000000"); !errors.Is(err, ErrBadCode) && TOTP(setup.Secret, now) != "000000" {
+		t.Fatalf("wrong code: %v", err)
+	}
+	codes, err := s.EnableTwoFactor(ctx, p, TOTP(setup.Secret, now))
+	if err != nil || len(codes) != 8 {
+		t.Fatalf("enable: %v %v", codes, err)
+	}
+
+	// The password alone is not enough any more.
+	in, err := s.Login(ctx, email, "una password lunga")
+	if err != nil || !in.MFARequired || in.AccessToken != "" || in.MFAToken == "" {
+		t.Fatalf("login with 2fa: %+v %v", in, err)
+	}
+	if _, err := s.Authenticate(ctx, in.MFAToken); err == nil {
+		t.Fatal("the challenge works as a session")
+	}
+	// The code used to enable is spent; the next one works once.
+	now = now.Add(30 * time.Second)
+	code := TOTP(setup.Secret, now)
+	done, err := s.LoginTwoFactor(ctx, in.MFAToken, code)
+	if err != nil || done.AccessToken == "" || !done.User.TwoFactor {
+		t.Fatalf("second step: %+v %v", done, err)
+	}
+	if _, err := s.LoginTwoFactor(ctx, in.MFAToken, code); !errors.Is(err, ErrBadCode) {
+		t.Fatalf("a code worked twice: %v", err)
+	}
+	// A recovery code works once.
+	if _, err := s.LoginTwoFactor(ctx, in.MFAToken, strings.ToUpper(codes[0])); err != nil {
+		t.Fatalf("recovery code: %v", err)
+	}
+	if _, err := s.LoginTwoFactor(ctx, in.MFAToken, codes[0]); !errors.Is(err, ErrBadCode) {
+		t.Fatalf("recovery code reused: %v", err)
+	}
+	if n, _ := s.RecoveryCodesLeft(ctx, p.UserID); n != 7 {
+		t.Fatalf("codes left = %d", n)
+	}
+	// The challenge expires.
+	now = now.Add(10 * time.Minute)
+	if _, err := s.LoginTwoFactor(ctx, in.MFAToken, TOTP(setup.Secret, now)); err == nil {
+		t.Fatal("an expired challenge was accepted")
+	}
+	// The administrator turns it off for a lost phone.
+	if was, err := s.ResetTwoFactor(ctx, p.TenantID, email); err != nil || !was {
+		t.Fatalf("reset: %v %v", was, err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	s.Now = nil
+	if in, err := s.Login(ctx, email, "una password lunga"); err != nil || in.AccessToken == "" {
+		t.Fatalf("login after reset: %+v %v", in, err)
+	}
+
+	// API tokens act in the workspace with their role until revoked.
+	if _, err := s.CreateAPIToken(ctx, p.TenantID, "Sara Blu", APITokenInput{Name: "RMM", Role: "requester"}); err == nil {
+		t.Fatal("a requester token was made")
+	}
+	tok, err := s.CreateAPIToken(ctx, p.TenantID, "Sara Blu", APITokenInput{Name: "RMM", Role: RoleAgent, Days: 30})
+	if err != nil || !strings.HasPrefix(tok.Token, "alv_") {
+		t.Fatalf("token: %+v %v", tok, err)
+	}
+	tp, err := s.Authenticate(ctx, tok.Token)
+	if err != nil || tp.Role != RoleAgent || tp.TenantID != p.TenantID || !tp.Token || tp.Name != "API · RMM" {
+		t.Fatalf("token principal: %+v %v", tp, err)
+	}
+	list, _ := s.APITokens(ctx, p.TenantID)
+	if len(list) != 1 || list[0].Token != "" || list[0].LastUsedAt == nil {
+		t.Fatalf("tokens: %+v", list)
+	}
+	if err := s.RevokeAPIToken(ctx, p.TenantID, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, tok.Token); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked token accepted: %v", err)
+	}
+}

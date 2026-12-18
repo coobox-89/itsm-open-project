@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,26 @@ type Ticket struct {
 	// Fields holds the ITIL fields of the ticket type (impact, urgency,
 	// root cause, rollback plan...), as text.
 	Fields map[string]string `json:"fields"`
+	// Organization is the customer company the ticket belongs to.
+	Organization string `json:"organization"`
+	// SLAPlan names the plan of the company's contract the SLA follows.
+	SLAPlan string   `json:"slaPlan,omitempty"`
+	Tags    []string `json:"tags"`
+	// Channel is where the ticket came from: "web" or "email".
+	Channel string `json:"channel"`
+	// MergedInto is the key of the ticket this duplicate was merged into.
+	MergedInto string `json:"mergedInto,omitempty"`
+	// Links are the tickets linked to this one (detail only).
+	Links []Link `json:"links,omitempty"`
+	// Attachments are the files of the ticket that belong to no message
+	// (detail only); the files of a message are on the message.
+	Attachments []Attachment `json:"attachments,omitempty"`
+	// TimeSpent is the time worked on the ticket, in minutes (detail only).
+	TimeSpent int `json:"timeSpent"`
+	// Followers hear about every change; Checklist are the steps to do
+	// (detail only).
+	Followers []string        `json:"followers,omitempty"`
+	Checklist []ChecklistItem `json:"checklist,omitempty"`
 
 	sentiment *float64
 }
@@ -100,9 +121,32 @@ type Config struct {
 	// Processes are the processes the tenant drew for this mode, by type;
 	// the other types follow the ready ones.
 	Processes map[string]ProcessGraph
+	// Plans are the SLA plans of the customer companies, by lowercase
+	// company name: their tickets are measured on the plan's calendar.
+	Plans map[string]Plan
+	// Custom are the tenant's own ticket fields.
+	Custom []CustomField
 }
 
-func (c Config) workflow(typ string) Workflow { return compileFor(typ, c.Mode, c.Processes) }
+// Plan is the SLA of a contract: its calendar and targets.
+type Plan struct {
+	Name     string
+	Calendar sla.Calendar
+	Policy   sla.Policy
+}
+
+// clock returns the calendar and targets a ticket is measured on and the
+// name of the plan, empty for the general one.
+func (c Config) clock(t *Ticket) (sla.Calendar, sla.Policy, string) {
+	if p, ok := c.Plans[strings.ToLower(t.Organization)]; ok && t.Organization != "" {
+		return p.Calendar, p.Policy, p.Name
+	}
+	return c.Calendar, c.Policy, ""
+}
+
+func (c Config) workflow(typ string) Workflow {
+	return withCustom(compileFor(typ, c.Mode, c.Processes), c.Custom, typ)
+}
 
 // Service is the ticket application service.
 type Service struct {
@@ -137,6 +181,8 @@ type Event struct {
 	Comment *Comment
 	// FromRequester marks a comment written by the requester.
 	FromRequester bool
+	// Mentions are the people named with @ in the comment.
+	Mentions []string
 }
 
 // Ticket events.
@@ -212,6 +258,9 @@ func (s *Service) config(ctx context.Context, tenantID string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.Processes = procs
+	if cfg.Custom, err = s.activeCustomFields(ctx, tenantID); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -226,9 +275,17 @@ type CreateInput struct {
 	Assignee    string `json:"assignee"`
 	// Fields are the ITIL fields of the type, e.g. impact and urgency.
 	Fields map[string]string `json:"fields"`
+	// Organization is the customer company; empty takes the company of
+	// the requester (from the directory, or from the domain of the address).
+	Organization string   `json:"organization"`
+	Tags         []string `json:"tags"`
+	// Channel is set by the server: "email" for tickets opened by a message.
+	Channel string `json:"-"`
+	// Files are attached to the new ticket (the files of an email).
+	Files []File `json:"-"`
 }
 
-func (in *CreateInput) normalize() error {
+func (in *CreateInput) normalize(custom []CustomField) error {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || len(in.Title) > 300 {
 		return ValidationError{"il titolo è obbligatorio (massimo 300 caratteri)"}
@@ -242,7 +299,7 @@ func (in *CreateInput) normalize() error {
 	if _, ok := typePrefix[in.Type]; !ok {
 		return ValidationError{"tipo non valido: usa incident, request, problem o change"}
 	}
-	fields, err := MergeFields(in.Type, nil, in.Fields)
+	fields, err := MergeFields(in.Type, nil, in.Fields, customDefs(custom, in.Type)...)
 	if err != nil {
 		return err
 	}
@@ -263,11 +320,20 @@ func (in *CreateInput) normalize() error {
 	if in.Category == "" {
 		in.Category = "Altro"
 	}
+	in.Organization = strings.TrimSpace(in.Organization)
+	tags, err := NormalizeTags(in.Tags)
+	if err != nil {
+		return err
+	}
+	in.Tags = tags
+	if in.Channel == "" {
+		in.Channel = "web"
+	}
 	return nil
 }
 
 const columns = `id, number, type, title, description, requester, category, priority, status, stage, assignee,
-	reopened, sentiment, created_at, updated_at, resolved_at, fields`
+	reopened, sentiment, created_at, updated_at, resolved_at, fields, organization, tags, channel, merged_into`
 
 func scan(row pgx.Row) (Ticket, error) {
 	var t Ticket
@@ -275,7 +341,8 @@ func scan(row pgx.Row) (Ticket, error) {
 	var sentiment *float32
 	var fields []byte
 	err := row.Scan(&t.ID, &number, &t.Type, &t.Title, &t.Description, &t.Requester, &t.Category,
-		&t.Priority, &t.Status, &t.Stage, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt, &fields)
+		&t.Priority, &t.Status, &t.Stage, &t.Assignee, &t.Reopened, &sentiment, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt, &fields,
+		&t.Organization, &t.Tags, &t.Channel, &t.MergedInto)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -299,7 +366,7 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 	if err != nil {
 		return Ticket{}, err
 	}
-	if err := in.normalize(); err != nil {
+	if err := in.normalize(cfg.Custom); err != nil {
 		return Ticket{}, err
 	}
 	var t Ticket
@@ -310,14 +377,29 @@ func (s *Service) Create(ctx context.Context, tenantID, actor string, in CreateI
 		if err != nil {
 			return err
 		}
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, status, stage, fields, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING `+columns,
-			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), first.Status, first.Key, raw, s.Now()))
+		if in.Organization == "" {
+			if in.Organization, err = organizationOf(ctx, tx, in.Requester); err != nil {
+				return err
+			}
+		}
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO tickets (tenant_id, type, title, description, requester, category, priority, assignee, status, stage, fields,
+				organization, tags, channel, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13, $14, $15, $12, $12) RETURNING `+columns,
+			tenantID, in.Type, in.Title, in.Description, in.Requester, in.Category, in.Priority, strings.TrimSpace(in.Assignee), first.Status, first.Key, raw, s.Now(),
+			in.Organization, in.Tags, in.Channel))
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO ticket_status_events (tenant_id, ticket_id, status, stage, at) VALUES ($1, $2, $3, $4, $5)`,
 			tenantID, t.ID, first.Status, first.Key, t.CreatedAt); err != nil {
+			return err
+		}
+		for _, f := range in.Files {
+			if _, err := insertFile(ctx, tx, tenantID, t.ID, nil, actor, false, f); err != nil {
+				return err
+			}
+		}
+		if err := autoChecklists(ctx, tx, tenantID, t); err != nil {
 			return err
 		}
 		t.History = []StatusEvent{{Status: first.Status, Stage: first.Key, At: t.CreatedAt}}
@@ -347,7 +429,12 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) 
 	var t Ticket
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		var err error
-		t, err = getTx(ctx, tx, id)
+		// A ticket opens by its id or by its code, such as INC-12.
+		if !looksLikeUUID(id) && keyRe.MatchString(id) {
+			t, err = byKey(ctx, tx, id)
+		} else {
+			t, err = getTx(ctx, tx, id)
+		}
 		if err != nil {
 			return err
 		}
@@ -356,7 +443,7 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Ticket, error) 
 			return err
 		}
 		t = list[0]
-		return loadComments(ctx, tx, &t)
+		return loadFull(ctx, tx, &t)
 	})
 	if err != nil {
 		return Ticket{}, err
@@ -389,6 +476,11 @@ type UpdateInput struct {
 	// Answers are the replies to the yes/no questions met on the way to
 	// the new stage, by decision block.
 	Answers map[string]string `json:"answers,omitempty"`
+	// Organization moves the ticket to another customer company.
+	Organization *string `json:"organization,omitempty"`
+	// Tags replaces the tags; AddTags adds to them (macros, mail filters).
+	Tags    *[]string `json:"tags,omitempty"`
+	AddTags []string  `json:"addTags,omitempty"`
 }
 
 // Update applies changes and records status transitions.
@@ -425,7 +517,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		fields := cur.Fields
 		if len(in.Fields) > 0 || in.Take {
-			merged, err := MergeFields(cur.Type, cur.Fields, in.Fields)
+			merged, err := MergeFields(cur.Type, cur.Fields, in.Fields, customDefs(cfg.Custom, cur.Type)...)
 			if err != nil {
 				return err
 			}
@@ -494,6 +586,22 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		if in.Assignee != nil && strings.TrimSpace(*in.Assignee) != cur.Assignee {
 			changes["assignee"] = strings.TrimSpace(*in.Assignee)
 		}
+		if in.Organization != nil && strings.TrimSpace(*in.Organization) != cur.Organization {
+			changes["organization"] = strings.TrimSpace(*in.Organization)
+		}
+		if in.Tags != nil || len(in.AddTags) > 0 {
+			next := cur.Tags
+			if in.Tags != nil {
+				next = *in.Tags
+			}
+			tags, err := NormalizeTags(append(append([]string{}, next...), in.AddTags...))
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(tags, cur.Tags) {
+				changes["tags"] = tags
+			}
+		}
 		if target != nil {
 			moved = &Event{Kind: EventStageChanged, From: from, Actor: actor}
 			changes["stage"] = target.Key
@@ -533,6 +641,16 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 				return err
 			}
 		}
+		if o, ok := changes["organization"]; ok {
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET organization = $2 WHERE id = $1`, id, o); err != nil {
+				return err
+			}
+		}
+		if tg, ok := changes["tags"]; ok {
+			if _, err := tx.Exec(ctx, `UPDATE tickets SET tags = $2 WHERE id = $1`, id, tg); err != nil {
+				return err
+			}
+		}
 		if _, ok := changes["fields"]; ok {
 			raw, err := json.Marshal(fields)
 			if err != nil {
@@ -560,7 +678,7 @@ func (s *Service) Update(ctx context.Context, tenantID, actor, id string, in Upd
 		}
 		t = list[0]
 		// Replies and notes stay part of the ticket's record after every change.
-		return loadComments(ctx, tx, &t)
+		return loadFull(ctx, tx, &t)
 	})
 	if err != nil {
 		return Ticket{}, err
@@ -686,13 +804,16 @@ func (s *Service) decorate(t *Ticket, cfg Config) {
 	if t.Fields == nil {
 		t.Fields = map[string]string{}
 	}
+	if t.Tags == nil {
+		t.Tags = []string{}
+	}
 	wf := cfg.workflow(t.Type)
 	t.Stage = currentStage(wf, *t)
 	for i, ev := range t.History {
 		t.History[i].Label = historyLabel(wf, ev)
 	}
-	in := slaInput(cfg, t)
-	t.SLA = sla.Evaluate(cfg.Calendar, in, s.Now())
+	_, _, t.SLAPlan = cfg.clock(t)
+	t.SLA = cfg.evaluate(t, s.Now())
 
 	sig := xla.Signals{Sentiment: t.sentiment, Reopened: t.Reopened}
 	if t.Survey != nil {
@@ -701,10 +822,18 @@ func (s *Service) decorate(t *Ticket, cfg Config) {
 	t.XLA = xla.Score(sig, cfg.Weights, cfg.Thresholds)
 }
 
+// evaluate measures the SLA of a ticket on its plan or the general
+// calendar.
+func (c Config) evaluate(t *Ticket, now time.Time) sla.Status {
+	cal, _, _ := c.clock(t)
+	return sla.Evaluate(cal, slaInput(c, t), now)
+}
+
 // slaInput turns the stored facts of a ticket into the SLA clock: the
 // target for its priority and a pause for every stretch spent pending.
 func slaInput(cfg Config, t *Ticket) sla.Input {
-	in := sla.Input{OpenedAt: t.CreatedAt, Target: cfg.Policy.ResolutionMinutes[t.Priority]}
+	_, policy, _ := cfg.clock(t)
+	in := sla.Input{OpenedAt: t.CreatedAt, Target: policy.ResolutionMinutes[t.Priority]}
 	if t.ResolvedAt != nil {
 		in.ResolvedAt = *t.ResolvedAt
 	}

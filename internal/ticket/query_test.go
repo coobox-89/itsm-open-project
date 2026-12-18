@@ -265,9 +265,9 @@ func TestSavedViews(t *testing.T) {
 		t.Fatalf("bad view: err %v", err)
 	}
 
-	mine, _ := svc.ListViews(ctx, a, me)
-	theirs, _ := svc.ListViews(ctx, a, other)
-	elsewhere, _ := svc.ListViews(ctx, b, me)
+	mine, _ := svc.ListViews(ctx, a, me, true)
+	theirs, _ := svc.ListViews(ctx, a, other, true)
+	elsewhere, _ := svc.ListViews(ctx, b, me, true)
 	if len(mine) != 1 || len(theirs) != 0 || len(elsewhere) != 0 {
 		t.Fatalf("views: mine %d, other user %d, other tenant %d", len(mine), len(theirs), len(elsewhere))
 	}

@@ -1,4 +1,4 @@
-import { Bell, CheckCircle2, Clock3, Flag, GitBranch, Mail, SlidersHorizontal, StickyNote, UserCheck, UserPlus, XCircle, Zap, type LucideIcon } from "lucide-react";
+import { Bell, Bot, BrainCircuit, CheckCircle2, Clock3, Flag, GitBranch, Mail, SlidersHorizontal, StickyNote, UserCheck, UserPlus, XCircle, Zap, type LucideIcon } from "lucide-react";
 import type { AutomationRun, NodeType } from "./api";
 import { formatDate, timeAgo } from "./ui";
 
@@ -46,6 +46,26 @@ export const nodeMeta: Record<NodeType, Meta> = {
   set_field: { label: "Cambia campo", icon: SlidersHorizontal, tone: "bg-teal-500", hint: "Priorità o categoria", defaults: { field: "priority", value: "2" } },
   assign: { label: "Assegna", icon: UserPlus, tone: "bg-indigo-500", hint: "A un agente del service desk", defaults: { assignee: "" } },
   note: { label: "Nota interna", icon: StickyNote, tone: "bg-slate-500", hint: "Scrive una nota sul ticket", defaults: { body: "" } },
+  ai: { label: "Agente AI", icon: Bot, tone: "bg-gradient-to-br from-volt-500 to-[#7a5af8]", hint: "L'assistente classifica, riassume o risponde", defaults: { task: "triage", instructions: "" } },
+  ai_decision: {
+    label: "Decisione AI",
+    icon: BrainCircuit,
+    tone: "bg-gradient-to-br from-[#7a5af8] to-[#ff2e7e]",
+    hint: "L'assistente risponde sì o no a una domanda",
+    outs: [
+      { id: "yes", label: "Sì", color: "#12b76a" },
+      { id: "no", label: "No", color: "#f04438" },
+    ],
+    defaults: { question: "", instructions: "" },
+  },
+};
+
+export const aiTasks: Record<string, string> = {
+  triage: "Classifica: categoria e priorità",
+  summary: "Riassunto in una nota interna",
+  draft: "Bozza di risposta in una nota interna",
+  reply: "Risposta inviata al richiedente",
+  ask: "Istruzioni libere: risultato in una nota",
 };
 
 const runTone = {

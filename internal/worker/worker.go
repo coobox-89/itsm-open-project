@@ -1,6 +1,7 @@
-// Package worker runs background jobs: it watches the SLA of open tickets,
-// closes the tickets whose process closes them after some days and tries
-// again the emails that could not be delivered.
+// Package worker runs background jobs: it reads the mailboxes that open
+// tickets, watches the SLA of open tickets, closes the tickets whose
+// process closes them after some days and tries again the emails that
+// could not be delivered.
 package worker
 
 import (
@@ -21,6 +22,20 @@ type Worker struct {
 	Interval time.Duration
 	// RetryEmails, when set, delivers again the emails that failed.
 	RetryEmails func(ctx context.Context, tenantID string) (int, error)
+	// ReadMail, when set, imports the messages of the tenant's mailboxes,
+	// every MailEvery ticks (default 4: two minutes).
+	ReadMail  func(ctx context.Context, tenantID string) (int, error)
+	MailEvery int
+	// RunIdle, when set, starts the workflows that wait for a ticket to
+	// stay untouched (every other tick).
+	RunIdle func(ctx context.Context, tenantID string) (int, error)
+	// Retain, when set, deletes the records past the tenant's retention
+	// (every 120 ticks: about an hour).
+	Retain func(ctx context.Context, tenantID string) (int64, error)
+	// Embed, when set, computes the embeddings of new or changed tickets
+	// for similar-ticket search (every 4 ticks).
+	Embed func(ctx context.Context, tenantID string) (int, error)
+	ticks int
 }
 
 // Run blocks until ctx is cancelled.
@@ -53,9 +68,46 @@ func (w *Worker) Tick(ctx context.Context) {
 		slog.Error("worker: tenants", "err", err)
 		return
 	}
+	every := w.MailEvery
+	if every <= 0 {
+		every = 4
+	}
+	readMail := w.ReadMail != nil && w.ticks%every == 0
+	idle := w.RunIdle != nil && w.ticks%2 == 0
+	retain := w.Retain != nil && w.ticks%120 == 0
+	embed := w.Embed != nil && w.ticks%4 == 1
+	w.ticks++
 	for _, tenantID := range tenants {
 		if ctx.Err() != nil {
 			return
+		}
+		if readMail {
+			if n, err := w.ReadMail(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("mailbox read failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("emails imported", "tenant", tenantID, "count", n)
+			}
+		}
+		if idle {
+			if n, err := w.RunIdle(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("idle workflows failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("idle workflows started", "tenant", tenantID, "count", n)
+			}
+		}
+		if embed {
+			if n, err := w.Embed(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Warn("ticket embeddings failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("ticket embeddings computed", "tenant", tenantID, "count", n)
+			}
+		}
+		if retain {
+			if n, err := w.Retain(ctx, tenantID); err != nil && ctx.Err() == nil {
+				slog.Error("retention failed", "tenant", tenantID, "err", err)
+			} else if n > 0 {
+				slog.Info("records past retention deleted", "tenant", tenantID, "count", n)
+			}
 		}
 		if err := w.scanSLA(ctx, tenantID); err != nil && ctx.Err() == nil {
 			slog.Error("sla scan failed", "tenant", tenantID, "err", err)

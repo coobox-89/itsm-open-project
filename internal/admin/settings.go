@@ -75,6 +75,15 @@ type Notifications struct {
 	MuteAgents bool `json:"muteAgents"`
 }
 
+// Retention says after how many days old records are deleted; 0 keeps them.
+type Retention struct {
+	// ClosedTickets deletes the tickets closed for this many days, with
+	// their messages, files and time.
+	ClosedTickets int `json:"closedTickets"`
+	// MailLog deletes the emails sent and received older than this.
+	MailLog int `json:"mailLog"`
+}
+
 // Settings is the whole tenant configuration.
 type Settings struct {
 	Organization string     `json:"organization"`
@@ -87,7 +96,9 @@ type Settings struct {
 	Workflow string `json:"workflow"`
 	// Notifications control the messages the platform sends by itself.
 	Notifications Notifications `json:"notifications"`
-	UpdatedAt     *time.Time    `json:"updatedAt,omitempty"`
+	// Retention deletes old records; the zero value keeps everything.
+	Retention Retention  `json:"retention"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }
 
 // Defaults are the starter settings of a new tenant.
@@ -153,6 +164,11 @@ func (s *Settings) Validate() error {
 	}
 	if s.Workflow != "itil" && s.Workflow != "swarming" {
 		return ValidationError{"modello di workflow non valido: usa itil o swarming"}
+	}
+	for _, d := range []int{s.Retention.ClosedTickets, s.Retention.MailLog} {
+		if d != 0 && (d < 30 || d > 3650) {
+			return ValidationError{"la conservazione va da 30 a 3650 giorni (0: per sempre)"}
+		}
 	}
 	x := s.XLA
 	if x.CSAT < 0 || x.CES < 0 || x.Sentiment < 0 || x.CSAT+x.CES+x.Sentiment == 0 {

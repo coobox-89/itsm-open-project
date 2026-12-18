@@ -40,6 +40,10 @@ func sign(key []byte, c claims) (string, error) {
 }
 
 func verify(key []byte, token string, now time.Time) (claims, error) {
+	return verifyAud(key, token, now, audience)
+}
+
+func verifyAud(key []byte, token string, now time.Time, aud string) (claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] != jwtHeader {
 		return claims{}, errBadToken
@@ -55,7 +59,7 @@ func verify(key []byte, token string, now time.Time) (claims, error) {
 		return claims{}, errBadToken
 	}
 	var c claims
-	if err := json.Unmarshal(body, &c); err != nil || c.Aud != audience || c.Sub == "" || c.Tid == "" {
+	if err := json.Unmarshal(body, &c); err != nil || c.Aud != aud || c.Sub == "" || c.Tid == "" {
 		return claims{}, errBadToken
 	}
 	if now.Unix() >= c.Exp {

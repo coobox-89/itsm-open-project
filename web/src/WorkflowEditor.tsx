@@ -20,7 +20,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { ArrowLeft, Trash2 } from "lucide-react";
 import { api, type AutomationRun, type FlowGraph, type NodeType } from "./api";
-import { RunList, nodeMeta } from "./flow";
+import { RunList, aiTasks, nodeMeta } from "./flow";
 import { go } from "./nav";
 import { typeLabel, useStore } from "./store";
 import { Button, Card, inputClass } from "./ui";
@@ -28,7 +28,7 @@ import { Button, Card, inputClass } from "./ui";
 type Data = Record<string, string>;
 type FNode = Node<Data, NodeType>;
 
-const palette: NodeType[] = ["condition", "approval", "email", "notify", "set_stage", "set_field", "assign", "note"];
+const palette: NodeType[] = ["condition", "approval", "email", "notify", "set_stage", "set_field", "assign", "note", "ai", "ai_decision"];
 
 const fieldLabel: Record<string, string> = { type: "Tipo", priority: "Priorità", category: "Categoria", requester: "Richiedente", title: "Titolo", stage: "Fase" };
 const opLabel = (field: string, op: string, value: string) => {
@@ -61,7 +61,9 @@ function summary(type: NodeType, d: Data, stages: Record<string, string>): strin
                 ? `Lo SLA di un ${what} è a rischio`
                 : d.event === "sla_breached"
                   ? `Lo SLA di un ${what} scade`
-                  : `Si apre un ${what}`;
+                  : d.event === "idle"
+                    ? `Un ${what} aperto resta fermo ${d.hours || "?"} ore${d.stage ? ` in «${stages[d.stage] ?? d.stage}»` : ""}`
+                    : `Si apre un ${what}`;
       return base + (d.category ? ` · ${d.category}` : "");
     }
     case "condition": {
@@ -82,6 +84,10 @@ function summary(type: NodeType, d: Data, stages: Record<string, string>): strin
       return d.assignee ? `A ${d.assignee}` : "Scegli l'agente";
     case "note":
       return d.body || "Scrivi la nota";
+    case "ai":
+      return aiTasks[d.task ?? ""] ?? "Scegli il compito";
+    case "ai_decision":
+      return d.question ? `«${d.question}»` : "Scrivi la domanda";
   }
 }
 
@@ -425,7 +431,7 @@ function Placeholders() {
     <div className="mt-4 rounded-xl bg-canvas p-3 text-xs leading-5">
       <p className="font-semibold text-ink-950">Campi da inserire nei testi</p>
       <p className="mt-1 text-slate-500">
-        {["ticket.key", "ticket.title", "ticket.requester", "ticket.category", "ticket.priority", "ticket.link", "approval.decision", "approval.comment", "approval.by"].map((k) => (
+        {["ticket.key", "ticket.title", "ticket.requester", "ticket.category", "ticket.priority", "ticket.link", "approval.decision", "approval.comment", "approval.by", "ai.answer"].map((k) => (
           <code key={k} className="mr-1 inline-block rounded bg-white px-1 ring-1 ring-line">{`{{${k}}}`}</code>
         ))}
       </p>
@@ -515,7 +521,10 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
             ["commented", "Arriva una risposta sul ticket"],
             ["sla_at_risk", "Lo SLA diventa a rischio"],
             ["sla_breached", "Lo SLA scade"],
+            ["idle", "Un ticket resta fermo per un tempo"],
           ])}
+          {d.event === "idle" &&
+            text("hours", "Dopo quante ore senza attività", "48", "Ore di calendario. Riparte a ogni nuova modifica del ticket: utile per solleciti al richiedente, escalation, chiusura automatica.")}
           {d.event === "commented" &&
             select("from", "Da chi", [
               ["", "Da chiunque"],
@@ -525,6 +534,7 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
           {select("ticketType", "Tipo di ticket", [["", "Qualsiasi tipo"], ...types])}
           {select("category", "Categoria", [["", "Qualsiasi categoria"], ...cats])}
           {d.event === "stage_changed" && select("stage", "Nuova fase", [["", "Qualsiasi fase"], ...stageOptions])}
+          {d.event === "idle" && select("stage", "Solo nella fase", [["", "Qualsiasi fase aperta"], ...stageOptions])}
         </>
       );
       break;
@@ -643,6 +653,27 @@ function Properties({ node, patch, remove, nodes }: { node: FNode; patch: (d: Da
       break;
     case "note":
       body = area("body", "Testo della nota", "Es. Approvazione chiesta a {{approval.by}}");
+      break;
+    case "ai":
+      body = (
+        <>
+          {select("task", "Compito", Object.entries(aiTasks))}
+          {area("instructions", d.task === "ask" ? "Istruzioni" : "Istruzioni aggiuntive (facoltative)", d.task === "ask" ? "Es. Elenca i passi già provati dal richiedente" : "Es. Dai del lei e cita il codice del ticket")}
+          <p className="rounded-xl bg-volt-50 p-3 text-xs text-volt-800">
+            Usa il provider AI configurato in Console admin; verso i provider esterni i dati personali sono mascherati. Il risultato è anche in {"{{ai.answer}}"} per i passi successivi.
+            {d.task === "reply" && " Attenzione: la risposta parte al richiedente senza revisione."}
+          </p>
+        </>
+      );
+      break;
+    case "ai_decision":
+      body = (
+        <>
+          {text("question", "Domanda", "Es. Il guasto blocca più persone?")}
+          {area("instructions", "Istruzioni aggiuntive (facoltative)", "Es. Considera bloccante anche un singolo dirigente")}
+          <p className="rounded-xl bg-volt-50 p-3 text-xs text-volt-800">Il flusso prosegue sull'uscita Sì o No secondo la risposta; il motivo è in {"{{ai.answer}}"}.</p>
+        </>
+      );
       break;
   }
 

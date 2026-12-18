@@ -55,7 +55,7 @@ const (
 )
 
 // Branches of the nodes that have more than one way out.
-var branches = map[string][]string{Condition: {"yes", "no"}, ApprovalNode: {"approved", "rejected"}}
+var branches = map[string][]string{Condition: {"yes", "no"}, ApprovalNode: {"approved", "rejected"}, AIDecision: {"yes", "no"}}
 
 // ValidationError is a client error with a message safe to show.
 type ValidationError struct{ Msg string }
@@ -95,6 +95,11 @@ func (g Graph) Validate() error {
 			triggers++
 			if !triggerEvents[d("event")] {
 				return invalid(n, "scegli l'evento che avvia il workflow")
+			}
+			if d("event") == EventIdle {
+				if h, err := strconv.Atoi(d("hours")); err != nil || h < 1 || h > 24*90 {
+					return invalid(n, "indica dopo quante ore senza attività (da 1 a 2160)")
+				}
 			}
 		case Condition:
 			if !conditionFields[d("field")] || !conditionOps[d("op")] {
@@ -146,6 +151,10 @@ func (g Graph) Validate() error {
 		case Note:
 			if d("body") == "" {
 				return invalid(n, "scrivi il testo della nota")
+			}
+		case AINode, AIDecision:
+			if err := validateAI(n); err != nil {
+				return err
 			}
 		default:
 			return ValidationError{fmt.Sprintf("tipo di nodo sconosciuto: %q", n.Type)}
@@ -238,4 +247,10 @@ func (g Graph) next(id, handle string) []Node {
 var triggerEvents = map[string]bool{
 	ticket.EventCreated: true, ticket.EventStageChanged: true, ticket.EventAssigned: true,
 	ticket.EventCommented: true, ticket.EventSLAAtRisk: true, ticket.EventSLABreached: true,
+	EventIdle: true,
 }
+
+// EventIdle starts a workflow on an open ticket untouched for some hours
+// (the trigger's "hours"), optionally only in one stage: reminders to the
+// requester who does not answer, escalations, automatic closing.
+const EventIdle = "idle"

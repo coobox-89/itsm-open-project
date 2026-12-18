@@ -25,12 +25,17 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/ai"
 	"github.com/coobox-89/itsm-open-project/internal/auth"
 	"github.com/coobox-89/itsm-open-project/internal/automation"
+	"github.com/coobox-89/itsm-open-project/internal/cmdb"
 	"github.com/coobox-89/itsm-open-project/internal/db"
+	"github.com/coobox-89/itsm-open-project/internal/desk"
 	"github.com/coobox-89/itsm-open-project/internal/httpapi"
+	"github.com/coobox-89/itsm-open-project/internal/inbound"
+	"github.com/coobox-89/itsm-open-project/internal/kb"
 	"github.com/coobox-89/itsm-open-project/internal/mail"
 	"github.com/coobox-89/itsm-open-project/internal/secret"
 	"github.com/coobox-89/itsm-open-project/internal/sla"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
+	"github.com/coobox-89/itsm-open-project/internal/webhook"
 	"github.com/coobox-89/itsm-open-project/internal/worker"
 	"github.com/coobox-89/itsm-open-project/web"
 )
@@ -72,6 +77,8 @@ configurazione (variabili d'ambiente):
   ITSM_AI_BASE_URL    endpoint del provider (obbligatorio per ollama e openai-compatible)
   ITSM_AI_API_KEY     chiave API del provider
   ITSM_AI_MODEL       nome del modello
+  ITSM_MAIL_ALLOW_PRIVATE "true" per leggere caselle di posta su indirizzi privati (on-prem)
+  ITSM_WEBHOOK_ALLOW_PRIVATE "true" per inviare webhook a indirizzi privati (sistemi on-prem)
 `
 
 func main() {
@@ -137,13 +144,24 @@ func run(cmd string) error {
 			return ticket.Config{}, err
 		}
 		w, th := st.Weights()
-		return ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow}, nil
+		plans, err := adm.PlansByOrganization(ctx, tenantID, time.Now())
+		if err != nil {
+			return ticket.Config{}, err
+		}
+		cfg := ticket.Config{Calendar: st.Calendar(), Policy: st.Policy(), Weights: w, Thresholds: th, Mode: st.Workflow, Plans: map[string]ticket.Plan{}}
+		for org, p := range plans {
+			cfg.Plans[org] = ticket.Plan{Name: p.Name, Calendar: p.Calendar(), Policy: p.Policy()}
+		}
+		return cfg, nil
 	}
 	auto := newAutomations(pool, svc)
+	hooks := &webhook.Service{Pool: pool, Secrets: adm.Secrets, Async: func(f func()) { go f() },
+		AllowPrivate: strings.EqualFold(os.Getenv("ITSM_WEBHOOK_ALLOW_PRIVATE"), "true")}
 	svc.Events = func(ctx context.Context, tenantID string, ev ticket.Event) {
 		// The workflow finishes even if the person who changed the ticket
 		// closes the page meanwhile.
 		auto.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
+		hooks.OnTicketEvent(context.WithoutCancel(ctx), tenantID, ev)
 	}
 	svc.Notify = auto.SystemNotify
 	auto.Mutes = func(ctx context.Context, tenantID string) automation.Mutes {
@@ -153,8 +171,13 @@ func run(cmd string) error {
 		}
 		return automation.Mutes{Requester: st.Notifications.MuteRequester, Agents: st.Notifications.MuteAgents}
 	}
+	cm := &cmdb.Service{Pool: pool, Now: time.Now}
+	kbs := &kb.Service{Pool: pool, Now: time.Now}
 	if cmd == "seed" || (cmd == "all" && strings.EqualFold(os.Getenv("ITSM_SEED_DEMO"), "true")) {
 		if err := seed(ctx, pool, svc, adm, auto); err != nil {
+			return err
+		}
+		if err := seedModules(ctx, pool, cm, kbs); err != nil {
 			return err
 		}
 		if cmd == "seed" {
@@ -162,13 +185,21 @@ func run(cmd string) error {
 		}
 	}
 
+	tools := &desk.Service{Pool: pool, Tickets: svc, Move: auto.Move}
+	mailIn := &inbound.Service{Pool: pool, Tickets: svc, Secrets: adm.Secrets, Own: ownAddresses(),
+		AllowPrivate: strings.EqualFold(os.Getenv("ITSM_MAIL_ALLOW_PRIVATE"), "true")}
+
 	errc := make(chan error, 2)
 	if cmd == "all" || cmd == "worker" {
-		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails}
+		w := &worker.Worker{Pool: pool, Tickets: svc, RetryEmails: auto.RetryEmails, ReadMail: mailIn.Poll, RunIdle: auto.RunIdle, Embed: svc.EmbedPending,
+			Retain: func(ctx context.Context, tenantID string) (int64, error) {
+				p, err := adm.ApplyRetention(ctx, tenantID, time.Now())
+				return p.Tickets + p.Emails, err
+			}}
 		go func() { w.Run(ctx); errc <- nil }()
 	}
 	if cmd == "all" || cmd == "api" {
-		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo) }()
+		go func() { errc <- serve(ctx, svc, adm, auto, aiInfo, cm, kbs, tools, mailIn, hooks) }()
 	}
 	select {
 	case <-ctx.Done():
@@ -292,7 +323,23 @@ func newAuthService(ctx context.Context, adm *admin.Service) (*auth.Service, err
 	return a, nil
 }
 
-func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo) error {
+// ownAddresses are the addresses the platform sends from: mail coming from
+// them is never imported, so the desk cannot answer itself.
+func ownAddresses() []string {
+	out := []string{}
+	for _, k := range []string{"ITSM_MAIL_FROM", "ITSM_SMTP_FROM", "ITSM_SMTP_USER"} {
+		v := strings.TrimSpace(os.Getenv(k))
+		if i := strings.LastIndex(v, "<"); i >= 0 {
+			v = strings.TrimSuffix(v[i+1:], ">")
+		}
+		if strings.Contains(v, "@") {
+			out = append(out, strings.ToLower(strings.TrimSpace(v)))
+		}
+	}
+	return out
+}
+
+func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *automation.Service, ai aiInfo, cm *cmdb.Service, kbs *kb.Service, tools *desk.Service, mailIn *inbound.Service, hooks *webhook.Service) error {
 	addr := os.Getenv("ITSM_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -305,7 +352,8 @@ func serve(ctx context.Context, svc *ticket.Service, adm *admin.Service, auto *a
 		return err
 	}
 	opts := httpapi.Options{Tickets: svc, Admin: adm, Auth: authSvc, AIEnabled: ai.enabled, AIProvider: ai.provider, AIModel: ai.model,
-		Automations: auto, SMTPConfigured: auto.Mailer != nil}
+		Automations: auto, SMTPConfigured: auto.Mailer != nil,
+		CMDB: cm, KB: kbs, Desk: tools, Inbound: mailIn, Webhooks: hooks}
 	// Raised only by test runs that sign in many times from one address.
 	if n, err := strconv.Atoi(os.Getenv("ITSM_AUTH_RATE_LIMIT")); err == nil && n > 0 {
 		opts.AuthRateLimit = n

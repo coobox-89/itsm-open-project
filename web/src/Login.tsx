@@ -77,7 +77,17 @@ const CLAIMS: [string, string][] = [
 const field =
   "block w-full rounded-xl border-0 bg-white/[0.07] px-3.5 py-2.5 text-sm text-white ring-1 ring-inset ring-white/15 placeholder:text-white/35 transition focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#ffb020]";
 
-export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: AuthSession) => void; notice: string; passwordToken?: string }) {
+export function Login({
+  onSignedIn,
+  notice,
+  passwordToken,
+  mfaToken,
+}: {
+  onSignedIn: (s: AuthSession) => void;
+  notice: string;
+  passwordToken?: string;
+  mfaToken?: string;
+}) {
   const [claim] = useState(() => CLAIMS[Math.floor(Math.random() * CLAIMS.length)]);
   const [opts, setOpts] = useState<AuthOptions | null>(null);
   const [mode, setMode] = useState<"login" | "register" | "forgot" | "set">(passwordToken ? "set" : "login");
@@ -85,6 +95,9 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
   const [info, setInfo] = useState("");
   const [form, setForm] = useState({ name: "", organization: "", email: "", password: "" });
   const [busy, setBusy] = useState<string>("");
+  // The second step: a token from the right password, and the code of the app.
+  const [mfa, setMfa] = useState(mfaToken ?? "");
+  const [code, setCode] = useState("");
   const [message, setMessage] = useState(notice);
   const beeRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLElement>(null);
@@ -115,7 +128,14 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
     setBusy(key);
     setMessage("");
     try {
-      onSignedIn(await p());
+      const s = await p();
+      if (s.mfa_required && s.mfa_token) {
+        setMfa(s.mfa_token);
+        setCode("");
+        setBusy("");
+        return;
+      }
+      onSignedIn(s);
     } catch (e) {
       setMessage((e as Error).message);
       setBusy("");
@@ -124,6 +144,10 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (mfa) {
+      void run("email", () => auth.loginCode(mfa, code));
+      return;
+    }
     if (mode === "login") void run("email", () => auth.login(form.email, form.password));
     else if (mode === "register") void run("email", () => auth.register(form));
     else if (mode === "set") {
@@ -146,8 +170,8 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
         .finally(() => setBusy(""));
     }
   };
-  const title = { login: "Bentornato", register: "Crea il tuo spazio di lavoro", forgot: "Password dimenticata", set: link?.purpose === "invite" ? `Benvenuto${link?.name ? ", " + link.name.split(" ")[0] : ""}` : "Nuova password" }[mode];
-  const subtitle = {
+  const title = mfa ? "Verifica in due passaggi" : { login: "Bentornato", register: "Crea il tuo spazio di lavoro", forgot: "Password dimenticata", set: link?.purpose === "invite" ? `Benvenuto${link?.name ? ", " + link.name.split(" ")[0] : ""}` : "Nuova password" }[mode];
+  const subtitle = mfa ? "Inserisci il codice di 6 cifre dell'app di autenticazione, o un codice di recupero." : {
     login: "Accedi per gestire i ticket del tuo team.",
     register: "Diventi amministratore e inviti il tuo team quando vuoi.",
     forgot: "Ti mandiamo per email un link per sceglierne una nuova.",
@@ -194,7 +218,7 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
           <h2 className="text-2xl font-extrabold tracking-tight">{title}</h2>
           <p className="mt-1 text-sm text-white/60">{subtitle}</p>
 
-          {opts && opts.login.length > 0 && (mode === "login" || mode === "register") && (
+          {!mfa && opts && opts.login.length > 0 && (mode === "login" || mode === "register") && (
             <div className="mt-6 grid gap-2.5">
               {opts.login.map((p) => (
                 <a
@@ -210,23 +234,37 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
             </div>
           )}
 
-          {opts && opts.login.length > 0 && (mode === "login" || mode === "register") && (
+          {!mfa && opts && opts.login.length > 0 && (mode === "login" || mode === "register") && (
             <div className="my-6 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40">
               <span className="h-px flex-1 bg-white/15" /> oppure con email <span className="h-px flex-1 bg-white/15" />
             </div>
           )}
 
-          <form onSubmit={submit} className={`space-y-3 ${opts && opts.login.length > 0 && (mode === "login" || mode === "register") ? "" : "mt-6"}`}>
-            {mode === "register" && (
+          <form onSubmit={submit} className={`space-y-3 ${!mfa && opts && opts.login.length > 0 && (mode === "login" || mode === "register") ? "" : "mt-6"}`}>
+            {mfa && (
+              <input
+                className={`${field} text-center font-mono text-lg tracking-[0.3em]`}
+                placeholder="123456"
+                inputMode="text"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                maxLength={12}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                aria-label="Codice di verifica"
+              />
+            )}
+            {!mfa && mode === "register" && (
               <>
                 <input className={field} placeholder="Nome e cognome" autoComplete="name" required value={form.name} onChange={set("name")} aria-label="Nome e cognome" />
                 <input className={field} placeholder="Organizzazione" autoComplete="organization" required value={form.organization} onChange={set("organization")} aria-label="Organizzazione" />
               </>
             )}
-            {mode !== "set" && (
+            {!mfa && mode !== "set" && (
               <input className={field} type="email" placeholder="Email di lavoro" autoComplete="email" required value={form.email} onChange={set("email")} aria-label="Email" />
             )}
-            {mode !== "forgot" && (
+            {!mfa && mode !== "forgot" && (
               <input
                 className={field}
                 type="password"
@@ -239,7 +277,7 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
                 aria-label="Password"
               />
             )}
-            {mode === "set" && (
+            {!mfa && mode === "set" && (
               <input
                 className={field}
                 type="password"
@@ -252,7 +290,7 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
                 aria-label="Ripeti la password"
               />
             )}
-            {mode === "login" && (
+            {!mfa && mode === "login" && (
               <button
                 type="button"
                 className="-mt-1 block text-xs font-semibold text-white/55 underline-offset-4 hover:text-white hover:underline"
@@ -281,17 +319,18 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
               className="group inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#ffb020] via-flare-500 to-[#ff2e7e] px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-12px_rgba(255,91,46,0.9)] transition hover:-translate-y-px disabled:opacity-60"
             >
               {busy === "email" ? <Loader2 size={18} className="animate-spin" /> : null}
-              {{ login: "Accedi", register: "Crea spazio di lavoro", forgot: "Mandami il link", set: "Salva ed entra" }[mode]}
+              {mfa ? "Verifica ed entra" : { login: "Accedi", register: "Crea spazio di lavoro", forgot: "Mandami il link", set: "Salva ed entra" }[mode]}
               <ArrowRight size={16} className="transition group-hover:translate-x-0.5" />
             </button>
           </form>
 
-          {(mode === "forgot" || mode === "set") && (
+          {(mfa || mode === "forgot" || mode === "set") && (
             <p className="mt-4 text-center text-sm text-white/60">
               <button
                 className="font-semibold text-[#ffc94d] underline-offset-4 hover:underline"
                 onClick={() => {
                   setMode("login");
+                  setMfa("");
                   setMessage("");
                   setInfo("");
                   if (passwordToken) history.replaceState(null, "", window.location.pathname + "#/");
@@ -302,7 +341,7 @@ export function Login({ onSignedIn, notice, passwordToken }: { onSignedIn: (s: A
             </p>
           )}
 
-          {opts?.signup && (mode === "login" || mode === "register") && (
+          {!mfa && opts?.signup && (mode === "login" || mode === "register") && (
             <p className="mt-4 text-center text-sm text-white/60">
               {mode === "login" ? "Nuovo su Alveo? " : "Hai già un account? "}
               <button

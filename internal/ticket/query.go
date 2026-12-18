@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/coobox-89/itsm-open-project/internal/db"
-	"github.com/coobox-89/itsm-open-project/internal/sla"
 )
 
 // Views are the quick filters of the ticket list. The SLA ones (attention,
@@ -40,6 +39,9 @@ type Query struct {
 	// Requesters, when set, limits the list to tickets opened by these
 	// people (names or addresses, matched case-insensitively).
 	Requesters []string
+	// Organization and Tag narrow the list to one company or one tag.
+	Organization string
+	Tag          string
 }
 
 // Page is one page of the list with the size of every view, so the filter
@@ -80,6 +82,7 @@ func (q *Query) Normalize() error {
 		return ValidationError{"ordinamento non valido"}
 	}
 	q.Q = strings.TrimSpace(q.Q)
+	q.Organization, q.Tag = strings.TrimSpace(q.Organization), strings.TrimSpace(q.Tag)
 	if len(q.Q) > 200 {
 		return ValidationError{"ricerca troppo lunga (massimo 200 caratteri)"}
 	}
@@ -107,6 +110,12 @@ func (q Query) where() (string, []any) {
 	}
 	if q.Type != "" {
 		conds = append(conds, "t.type = "+add(q.Type))
+	}
+	if q.Organization != "" {
+		conds = append(conds, "t.organization = "+add(q.Organization))
+	}
+	if q.Tag != "" {
+		conds = append(conds, add(q.Tag)+" = ANY(t.tags)")
 	}
 	for i, term := range strings.Fields(fold(q.Q)) {
 		if i == 8 {
@@ -279,7 +288,7 @@ func fetch(ctx context.Context, tx pgx.Tx, where string, args []any, tail string
 // slaStates computes the SLA state of the open tickets that match, reading
 // only the columns and the pause history the computation needs.
 func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where string, args []any) ([]slaRow, error) {
-	rows, err := tx.Query(ctx, `SELECT t.id, t.priority, t.created_at, t.updated_at FROM tickets t WHERE `+where+` AND `+viewSQL["open"], args...)
+	rows, err := tx.Query(ctx, `SELECT t.id, t.priority, t.created_at, t.updated_at, t.organization FROM tickets t WHERE `+where+` AND `+viewSQL["open"], args...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +297,7 @@ func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where st
 	for rows.Next() {
 		var r slaRow
 		var prio int16
-		if err := rows.Scan(&r.t.ID, &prio, &r.t.CreatedAt, &r.updated); err != nil {
+		if err := rows.Scan(&r.t.ID, &prio, &r.t.CreatedAt, &r.updated, &r.t.Organization); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -334,7 +343,7 @@ func (s *Service) slaStates(ctx context.Context, tx pgx.Tx, cfg Config, where st
 }
 
 func slaState(cfg Config, t *Ticket, now time.Time) string {
-	return string(sla.Evaluate(cfg.Calendar, slaInput(cfg, t), now).State)
+	return string(cfg.evaluate(t, now).State)
 }
 
 func sortRows(rs []slaRow, by string) {

@@ -32,6 +32,10 @@ func (s *Service) SystemNotify(ctx context.Context, tenantID string, ev ticket.E
 	link := "#/ticket/" + t.ID
 	url := strings.TrimRight(s.PublicURL, "/") + "/" + link
 	same := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
+	// told keeps one message per person for an event: an assignee who
+	// follows the ticket and is mentioned hears about it once.
+	told := map[string]bool{strings.ToLower(strings.TrimSpace(ev.Actor)): true}
+	defer s.tellFollowers(ctx, tenantID, ev, told)
 
 	toRequester := func(subject, body string) {
 		if mutes.Requester || strings.TrimSpace(t.Requester) == "" {
@@ -50,6 +54,7 @@ func (s *Service) SystemNotify(ctx context.Context, tenantID string, ev ticket.E
 		if strings.TrimSpace(name) == "" {
 			return
 		}
+		told[strings.ToLower(strings.TrimSpace(name))] = true
 		email, err := s.resolveEmail(ctx, tenantID, name, t)
 		if err != nil {
 			slog.Info("system notification skipped", "ticket", t.Key, "to", name, "err", err)
@@ -83,7 +88,14 @@ func (s *Service) SystemNotify(ctx context.Context, tenantID string, ev ticket.E
 
 	case ticket.EventCommented:
 		c := ev.Comment
-		if c == nil || c.Kind != "reply" {
+		if c == nil {
+			return
+		}
+		for _, m := range ev.Mentions {
+			toPerson(m, ev.Actor+" ti ha menzionato su "+t.Key,
+				fmt.Sprintf("%s ti ha menzionato su %s \"%s\":\n\n%s\n\n%s\n", ev.Actor, t.Key, t.Title, c.Body, url))
+		}
+		if c.Kind != "reply" {
 			return
 		}
 		if ev.FromRequester {
@@ -127,6 +139,65 @@ func (s *Service) SystemNotify(ctx context.Context, tenantID string, ev ticket.E
 			toPerson(e, subject, body)
 		}
 	}
+}
+
+// tellFollowers puts a notification in the bell of the people who follow
+// the ticket and did not hear about the event already.
+func (s *Service) tellFollowers(ctx context.Context, tenantID string, ev ticket.Event, told map[string]bool) {
+	var title string
+	t := ev.Ticket
+	switch ev.Kind {
+	case ticket.EventCommented:
+		if ev.Comment == nil {
+			return
+		}
+		title = ev.Actor + " ha scritto su " + t.Key
+		if ev.Comment.Kind == "note" {
+			title = ev.Actor + " ha lasciato una nota su " + t.Key
+		}
+	case ticket.EventStageChanged:
+		stage := t.Stage
+		if n := len(t.History); n > 0 && t.History[n-1].Label != "" {
+			stage = t.History[n-1].Label
+		}
+		title = t.Key + " è passato a: " + stage
+	case ticket.EventAssigned:
+		title = t.Key + " è stato assegnato a " + firstNonEmpty(t.Assignee, "nessuno")
+	case ticket.EventSLABreached:
+		title = "SLA scaduto: " + t.Key
+	default:
+		return
+	}
+	if s.Tickets == nil {
+		return
+	}
+	list, err := s.Tickets.Followers(ctx, tenantID, t.ID)
+	if err != nil {
+		slog.Warn("followers", "ticket", t.Key, "err", err)
+		return
+	}
+	for _, f := range list {
+		if told[strings.ToLower(f)] {
+			continue
+		}
+		told[strings.ToLower(f)] = true
+		email, err := s.resolveEmail(ctx, tenantID, f, t)
+		if err != nil {
+			continue
+		}
+		if err := s.notify(ctx, tenantID, email, title, t.Title, "#/ticket/"+t.ID); err != nil {
+			slog.Warn("follower notification", "ticket", t.Key, "err", err)
+		}
+	}
+}
+
+func firstNonEmpty(a ...string) string {
+	for _, x := range a {
+		if strings.TrimSpace(x) != "" {
+			return x
+		}
+	}
+	return ""
 }
 
 func (s *Service) adminEmails(ctx context.Context, tenantID string) ([]string, error) {
