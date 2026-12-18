@@ -2,7 +2,7 @@ module github.com/coobox-89/itsm-open-project
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
