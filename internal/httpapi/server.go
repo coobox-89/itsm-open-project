@@ -24,6 +24,7 @@ import (
 	"github.com/coobox-89/itsm-open-project/internal/inbound"
 	"github.com/coobox-89/itsm-open-project/internal/kb"
 	"github.com/coobox-89/itsm-open-project/internal/ticket"
+	"github.com/coobox-89/itsm-open-project/internal/webhook"
 )
 
 // Options configure the HTTP server.
@@ -47,6 +48,8 @@ type Options struct {
 	// CMDB keeps configuration items and assets; KB the knowledge base.
 	CMDB *cmdb.Service
 	KB   *kb.Service
+	// Webhooks posts ticket events to other systems; nil turns them off.
+	Webhooks *webhook.Service
 	// Desk holds canned responses, macros and signatures; nil turns them off.
 	Desk *desk.Service
 	// Inbound reads the mailboxes that open tickets; nil turns them off.
@@ -80,6 +83,7 @@ func New(o Options) http.Handler {
 			r.Use(newLimiter(limit, time.Minute).middleware)
 			r.Post("/auth/register", h.register)
 			r.Post("/auth/login", h.login)
+			r.Post("/auth/login/mfa", h.loginMFA)
 			r.Post("/auth/demo", h.demoLogin)
 			r.Get("/auth/oauth/{provider}/start", h.oauthStart)
 			r.Get("/auth/oauth/{provider}/callback", h.oauthCallback)
@@ -93,18 +97,23 @@ func New(o Options) http.Handler {
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(h.authn)
-			r.Get("/auth/me", h.me)
-			r.Post("/auth/logout", h.logout)
-			r.Post("/auth/switch", h.switchWorkspace)
+			r.With(h.people).Get("/auth/me", h.me)
+			r.With(h.people).Post("/auth/logout", h.logout)
+			r.With(h.people).Post("/auth/switch", h.switchWorkspace)
+			// Two-step sign-in, for people (not API tokens).
+			r.With(h.people).Get("/auth/2fa", h.twoFactorStatus)
+			r.With(h.people).Post("/auth/2fa/setup", h.twoFactorSetup)
+			r.With(h.people).Post("/auth/2fa/enable", h.twoFactorEnable)
+			r.With(h.people).Post("/auth/2fa/disable", h.twoFactorDisable)
 			r.Get("/session", h.session)
 			r.Get("/categories", h.listCategories)
 			r.Get("/workflows", h.workflows)
 			// Requesters reach these too, limited to their own tickets.
 			r.Get("/tickets", h.listTickets)
 			r.Get("/stats", h.stats)
-			r.Get("/views", h.listViews)
-			r.Post("/views", h.saveView)
-			r.Delete("/views/{id}", h.deleteView)
+			r.With(h.people).Get("/views", h.listViews)
+			r.With(h.people).Post("/views", h.saveView)
+			r.With(h.people).Delete("/views/{id}", h.deleteView)
 			r.Post("/tickets", h.createTicket)
 			r.Get("/tickets/{id}", h.getTicket)
 			r.Post("/tickets/{id}/survey", h.survey)
@@ -147,6 +156,26 @@ func New(o Options) http.Handler {
 				r.Get("/responses", h.listResponses)
 				r.Get("/macros", h.listMacros)
 				r.Get("/signature", h.mySignature)
+				r.Get("/tickets/{id}/time", h.listTime)
+				r.Post("/tickets/{id}/time", h.addTime)
+				r.Delete("/time/{id}", h.deleteTime)
+				r.Get("/reports/time", h.timeReport)
+				r.Get("/reports/tickets", h.ticketReport)
+				// Monitoring systems open and close incidents with an API token.
+				r.Post("/alarms", h.alarm)
+				r.Post("/tickets/{id}/follow", h.follow)
+				r.Post("/tickets/{id}/presence", h.presence)
+				r.Delete("/tickets/{id}/presence", h.leavePresence)
+				r.Post("/tickets/{id}/checklist", h.addChecklist)
+				r.Post("/tickets/{id}/checklist/templates/{template}", h.applyChecklistTemplate)
+				r.Patch("/checklist/{id}", h.checkItem)
+				r.Delete("/checklist/{id}", h.deleteItem)
+				r.Get("/checklist-templates", h.listChecklistTemplates)
+				r.Post("/tickets/{id}/ai/rewrite", h.rewrite)
+				r.Post("/tickets/{id}/ai/summary", h.summarize)
+				r.Get("/tickets/{id}/similar", h.similar)
+				// Assistants and agents work the desk through the Model Context Protocol.
+				r.Post("/mcp", h.mcp)
 				r.Group(func(r chi.Router) {
 					r.Use(h.modules)
 					r.Get("/tickets/{id}/cmdb", h.ticketLinks)
@@ -213,6 +242,17 @@ func New(o Options) http.Handler {
 				r.Post("/macros", h.saveMacro)
 				r.Put("/macros/{id}", h.saveMacro)
 				r.Delete("/macros/{id}", h.deleteMacro)
+				r.Post("/checklist-templates", h.saveChecklistTemplate)
+				r.Put("/checklist-templates/{id}", h.saveChecklistTemplate)
+				r.Delete("/checklist-templates/{id}", h.deleteChecklistTemplate)
+				r.Get("/custom-fields", h.listCustomFields)
+				r.Post("/custom-fields", h.saveCustomField)
+				r.Put("/custom-fields/{id}", h.saveCustomField)
+				r.Delete("/custom-fields/{id}", h.deleteCustomField)
+				r.Get("/sla-plans", h.listSLAPlans)
+				r.Post("/sla-plans", h.saveSLAPlan)
+				r.Put("/sla-plans/{id}", h.saveSLAPlan)
+				r.Delete("/sla-plans/{id}", h.deleteSLAPlan)
 				r.Get("/signatures", h.listSignatures)
 				r.Post("/signatures", h.saveSignature)
 				r.Put("/signatures/{id}", h.saveSignature)
@@ -227,6 +267,20 @@ func New(o Options) http.Handler {
 				r.Put("/mail-filters/{id}", h.saveMailFilter)
 				r.Delete("/mail-filters/{id}", h.deleteMailFilter)
 				r.Get("/inbound", h.inboundLog)
+				r.Get("/people/{id}/export", h.exportPerson)
+				r.Post("/people/{id}/forget", h.forgetPerson)
+				r.Delete("/people/{id}/2fa", h.resetTwoFactor)
+				r.Get("/webhooks", h.listWebhooks)
+				r.Post("/webhooks", h.saveWebhook)
+				r.Put("/webhooks/{id}", h.saveWebhook)
+				r.Delete("/webhooks/{id}", h.deleteWebhook)
+				r.Post("/webhooks/{id}/test", h.testWebhook)
+				r.Post("/webhooks/{id}/secret", h.rotateWebhook)
+				r.Get("/webhooks/{id}/deliveries", h.webhookDeliveries)
+				// Tokens are made by people only: a token cannot make another.
+				r.With(h.people).Get("/api-tokens", h.listAPITokens)
+				r.With(h.people).Post("/api-tokens", h.createAPIToken)
+				r.With(h.people).Delete("/api-tokens/{id}", h.revokeAPIToken)
 			})
 		})
 	})
@@ -334,7 +388,7 @@ func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) listViews(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
-	vs, err := h.o.Tickets.ListViews(r.Context(), p.TenantID, p.UserID)
+	vs, err := h.o.Tickets.ListViews(r.Context(), p.TenantID, p.UserID, p.Can(auth.RoleAgent))
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -348,6 +402,8 @@ func (h *handlers) saveView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
+	// Only the service desk shares views with the team.
+	in.Shared = in.Shared && p.Can(auth.RoleAgent)
 	v, err := h.o.Tickets.SaveView(r.Context(), p.TenantID, p.UserID, in)
 	if err != nil {
 		fail(w, r, err)
@@ -458,11 +514,8 @@ func (h *handlers) leaveSwarm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) suggest(w http.ResponseWriter, r *http.Request) {
-	if h.o.Admin != nil {
-		if st, err := h.o.Admin.Settings(r.Context(), tenantFrom(r)); err == nil && !st.Assistant.Enabled {
-			writeError(w, http.StatusForbidden, "l'assistente è disattivato nella console di amministrazione")
-			return
-		}
+	if h.assistantOff(w, r) {
+		return
 	}
 	res, err := h.o.Tickets.Suggest(r.Context(), tenantFrom(r), chi.URLParam(r, "id"))
 	if err != nil {
@@ -546,7 +599,7 @@ func forRole(p auth.Principal, t ticket.Ticket) ticket.Ticket {
 	if p.Can(auth.RoleAgent) {
 		return t
 	}
-	t.Links, t.Tags = nil, []string{}
+	t.Links, t.Tags, t.Followers, t.Checklist = nil, []string{}, nil, nil
 	if t.Comments == nil {
 		return t
 	}
@@ -576,7 +629,12 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	var uv auth.ValidationError
 	var dv desk.ValidationError
 	var iv inbound.ValidationError
+	var wv webhook.ValidationError
 	switch {
+	case errors.As(err, &wv):
+		writeError(w, http.StatusUnprocessableEntity, wv.Msg)
+	case errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrNoTwoFactor):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.As(err, &dv):
 		writeError(w, http.StatusUnprocessableEntity, dv.Msg)
 	case errors.As(err, &iv):
@@ -587,7 +645,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusUnprocessableEntity, ve.Msg)
 	case errors.As(err, &ae):
 		writeError(w, http.StatusUnprocessableEntity, ae.Msg)
-	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound), errors.Is(err, desk.ErrNotFound), errors.Is(err, inbound.ErrNotFound):
+	case errors.Is(err, ticket.ErrNotFound), errors.Is(err, admin.ErrNotFound), errors.Is(err, desk.ErrNotFound), errors.Is(err, inbound.ErrNotFound),
+		errors.Is(err, webhook.ErrNotFound):
 		writeError(w, http.StatusNotFound, "non trovato")
 	case r.Context().Err() != nil:
 		// The client went away (a page left before the answer): nothing to report.

@@ -77,6 +77,8 @@ type Principal struct {
 	Name     string
 	Email    string
 	Demo     bool
+	// Token marks a request made with an API token: it has no account.
+	Token bool
 }
 
 // Can reports whether the principal holds at least the given role.
@@ -112,6 +114,8 @@ type Me struct {
 	Organization  string      `json:"organization"`
 	Workspaces    []Workspace `json:"workspaces"`
 	Demo          bool        `json:"demo"`
+	// TwoFactor tells whether the sign-in asks for an authenticator code.
+	TwoFactor bool `json:"twoFactor"`
 }
 
 // Session is returned on every successful sign-in.
@@ -119,6 +123,10 @@ type Session struct {
 	AccessToken string `json:"access_token"`
 	ExpiresIn   int    `json:"expires_in"`
 	User        Me     `json:"user"`
+	// MFARequired asks for the code of the authenticator app: the sign-in
+	// goes on with MFAToken and the code, and no access token is given yet.
+	MFARequired bool   `json:"mfa_required,omitempty"`
+	MFAToken    string `json:"mfa_token,omitempty"`
 }
 
 func (s *Service) now() time.Time {
@@ -247,6 +255,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, e
 	if err != nil || !ok {
 		return Session{}, ErrInvalidCredentials
 	}
+	if on, err := s.twoFactorOn(ctx, userID); err != nil {
+		return Session{}, err
+	} else if on {
+		return s.challenge(userID)
+	}
 	if _, err := s.Pool.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, userID); err != nil {
 		return Session{}, err
 	}
@@ -312,7 +325,8 @@ func (s *Service) workspaces(ctx context.Context, userID string) ([]Workspace, e
 
 func (s *Service) me(ctx context.Context, userID string, cur Workspace, ws []Workspace) (Me, error) {
 	m := Me{ID: userID, Role: cur.Role, TenantID: cur.ID, Organization: cur.Name, Workspaces: ws, Demo: cur.ID == s.DemoTenantID && s.DemoTenantID != ""}
-	err := s.Pool.QueryRow(ctx, `SELECT name, email, email_verified FROM users WHERE id = $1`, userID).Scan(&m.Name, &m.Email, &m.EmailVerified)
+	err := s.Pool.QueryRow(ctx, `SELECT name, email, email_verified, totp_enabled_at IS NOT NULL FROM users WHERE id = $1`, userID).
+		Scan(&m.Name, &m.Email, &m.EmailVerified, &m.TwoFactor)
 	return m, err
 }
 
@@ -333,6 +347,9 @@ func (s *Service) Me(ctx context.Context, p Principal) (Me, error) {
 // Authenticate resolves a bearer token. Membership and revocation are checked
 // on every call, so removing someone or signing out takes effect at once.
 func (s *Service) Authenticate(ctx context.Context, token string) (Principal, error) {
+	if strings.HasPrefix(token, apiTokenPrefix) {
+		return s.authenticateToken(ctx, token)
+	}
 	c, err := verify(s.Key, token, s.now())
 	if err != nil {
 		return Principal{}, ErrUnauthorized

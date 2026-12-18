@@ -82,11 +82,16 @@ export interface Ticket {
   history: { status: Status; stage?: string; label?: string; at: string }[];
   comments?: Comment[];
   organization: string;
+  /** The SLA plan of the company's contract, when the SLA follows it. */
+  slaPlan?: string;
   tags: string[];
-  channel: "web" | "email";
+  channel: "web" | "email" | "event";
   mergedInto?: string;
   links?: TicketLink[];
   attachments?: Attachment[];
+  timeSpent?: number;
+  followers?: string[];
+  checklist?: ChecklistItem[];
   sla: {
     state: SLAState;
     targetMinutes: number;
@@ -105,7 +110,7 @@ export interface Comment {
   kind: "reply" | "note";
   body: string;
   createdAt: string;
-  channel?: "web" | "email";
+  channel?: "web" | "email" | "event";
   attachments?: Attachment[];
 }
 
@@ -139,6 +144,46 @@ export interface Organization {
   active: boolean;
   people: number;
   open: number;
+  /** The SLA plan of the company's contract, set from the plan. */
+  slaPlan?: string;
+}
+
+export type CustomKind = "text" | "textarea" | "select" | "bool" | "number" | "date";
+
+export interface CustomField {
+  id: string;
+  key: string;
+  label: string;
+  kind: CustomKind;
+  help: string;
+  options: { value: string; label: string }[];
+  ticketTypes: TicketType[];
+  position: number;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface SLAPlan {
+  id: string;
+  name: string;
+  contract: string;
+  hours: Settings["hours"];
+  targets: Settings["sla"];
+  closedDates: string[];
+  validUntil: string;
+  organizations: string[];
+}
+
+export type ReportBy = "team" | "assignee" | "organization" | "category" | "type";
+
+export interface ReportRow {
+  group: string;
+  opened: number;
+  resolved: number;
+  open: number;
+  breached: number;
+  avgHours: number;
+  minutes: number;
 }
 
 export interface CannedResponse {
@@ -282,6 +327,7 @@ export interface Person {
   /** Administrators only: whether the person can sign in. */
   access?: "active" | "invited" | "none";
   lastLoginAt?: string;
+  twoFactor?: boolean;
 }
 
 export interface Settings {
@@ -292,6 +338,7 @@ export interface Settings {
   assistant: { enabled: boolean; redaction: boolean; humanReview: boolean; suggestOnNew: boolean };
   workflow: WorkflowMode;
   notifications?: { muteRequester: boolean; muteAgents: boolean };
+  retention?: { closedTickets: number; mailLog: number };
   updatedAt?: string;
 }
 
@@ -385,12 +432,16 @@ export interface Me {
   organization: string;
   workspaces: Workspace[];
   demo: boolean;
+  twoFactor?: boolean;
 }
 
 export interface AuthSession {
   access_token: string;
   expires_in: number;
   user: Me;
+  /** The password was right: the code of the authenticator app is needed. */
+  mfa_required?: boolean;
+  mfa_token?: string;
 }
 
 export interface AuthOptions {
@@ -401,7 +452,7 @@ export interface AuthOptions {
   demoAccounts: { Role: Role; Name: string; Email: string }[];
 }
 
-export type NodeType = "trigger" | "condition" | "approval" | "email" | "notify" | "set_stage" | "set_field" | "assign" | "note";
+export type NodeType = "trigger" | "condition" | "approval" | "email" | "notify" | "set_stage" | "set_field" | "assign" | "note" | "ai" | "ai_decision";
 export interface FlowNode {
   id: string;
   type: NodeType;
@@ -602,6 +653,10 @@ export interface SavedView {
   type: TicketType | "";
   q: string;
   sort: ListSort;
+  /** Shown to the whole service desk. */
+  shared?: boolean;
+  /** The person's own view, which they can delete. */
+  mine?: boolean;
   createdAt: string;
 }
 
@@ -622,6 +677,32 @@ export async function fileURL(id: string): Promise<string> {
   return URL.createObjectURL(await res.blob());
 }
 
+/** Downloads a file of the API (a report, an export) with the session token. */
+export async function download(path: string): Promise<void> {
+  const token = loadToken() || memToken;
+  const res = await fetch(`/api/v1${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error ?? `Errore ${res.status}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "alveo";
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Minutes as "1 h 30 min". */
+export function formatWork(m: number) {
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`;
+}
+
 export function formatSize(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
@@ -639,7 +720,94 @@ export const auth = {
   forgot: (email: string) => call<{ status: string }>("POST", "/auth/password/forgot", { email }),
   passwordLink: (token: string) => call<{ email: string; name: string; purpose: "invite" | "reset" }>("GET", `/auth/password/${encodeURIComponent(token)}`),
   setPassword: (token: string, password: string) => call<AuthSession>("POST", `/auth/password/${encodeURIComponent(token)}`, { password }),
+  loginCode: (token: string, code: string) => call<AuthSession>("POST", "/auth/login/mfa", { token, code }),
+  twoFactor: () => call<{ enabled: boolean; recoveryCodesLeft: number; available: boolean }>("GET", "/auth/2fa"),
+  twoFactorSetup: () => call<{ secret: string; uri: string; qr: string }>("POST", "/auth/2fa/setup"),
+  twoFactorEnable: (code: string) => call<{ recoveryCodes: string[] }>("POST", "/auth/2fa/enable", { code }),
+  twoFactorDisable: (code: string) => call<void>("POST", "/auth/2fa/disable", { code }),
 };
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  doneBy?: string;
+  doneAt?: string;
+}
+export interface ChecklistTemplate {
+  id: string;
+  name: string;
+  ticketType: "" | "incident" | "request" | "problem" | "change";
+  category: string;
+  items: string[];
+  auto: boolean;
+  updatedAt?: string;
+}
+export interface SimilarTicket {
+  id: string;
+  key: string;
+  title: string;
+  status: Status;
+  resolution?: string;
+  resolvedAt?: string;
+  score: number;
+}
+export interface Viewer {
+  person: string;
+  editing: boolean;
+  seenAt: string;
+}
+
+export interface TimeEntry {
+  id: string;
+  ticketId: string;
+  person: string;
+  minutes: number;
+  billable: boolean;
+  workDate: string;
+  note: string;
+  createdAt: string;
+}
+export interface TimeRow {
+  ticketId: string;
+  ticketKey: string;
+  title: string;
+  organization: string;
+  person: string;
+  minutes: number;
+  billable: number;
+}
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  active: boolean;
+  lastStatus: number;
+  lastError: string;
+  lastAt?: string;
+  secret?: string;
+}
+export interface WebhookDelivery {
+  id: string;
+  event: string;
+  ticketKey: string;
+  status: number;
+  error: string;
+  durationMs: number;
+  createdAt: string;
+}
+export interface APIToken {
+  id: string;
+  name: string;
+  prefix: string;
+  role: "agent" | "admin";
+  createdBy: string;
+  createdAt: string;
+  expiresAt?: string;
+  lastUsedAt?: string;
+  token?: string;
+}
 
 export interface CountBy {
   name: string;
@@ -667,7 +835,7 @@ export const api = {
   list: () => call<TicketPage>("GET", "/tickets?view=all&limit=200").then((r) => r.items),
   page: (q: ListQuery) => call<TicketPage>("GET", `/tickets?${qs(q)}`),
   views: () => call<Items<SavedView>>("GET", "/views").then((r) => r.items),
-  saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort">) => call<SavedView>("POST", "/views", v),
+  saveView: (v: Pick<SavedView, "name" | "view" | "type" | "q" | "sort" | "shared">) => call<SavedView>("POST", "/views", v),
   deleteView: (id: string) => call<void>("DELETE", `/views/${id}`),
   get: (id: string) => call<Ticket>("GET", `/tickets/${id}`),
   create: (t: {
@@ -743,6 +911,49 @@ export const api = {
   saveMailFilter: (f: Omit<MailFilter, "id">, id?: string) => (id ? call<MailFilter>("PUT", `/admin/mail-filters/${id}`, f) : call<MailFilter>("POST", "/admin/mail-filters", f)),
   deleteMailFilter: (id: string) => call<void>("DELETE", `/admin/mail-filters/${id}`),
   inbound: () => call<Items<InboundEntry>>("GET", "/admin/inbound").then((r) => r.items),
+  rewrite: (id: string, action: string, text: string) => call<{ text: string }>("POST", `/tickets/${id}/ai/rewrite`, { action, text }).then((r) => r.text),
+  summarize: (id: string) => call<{ summary: string }>("POST", `/tickets/${id}/ai/summary`).then((r) => r.summary),
+  similar: (id: string) => call<{ items: SimilarTicket[]; method: "semantic" | "text" }>("GET", `/tickets/${id}/similar`),
+  follow: (id: string, on: boolean) => call<{ followers: string[] }>("POST", `/tickets/${id}/follow`, { on }).then((r) => r.followers),
+  presence: (id: string, editing: boolean) => call<{ viewers: Viewer[] }>("POST", `/tickets/${id}/presence`, { editing }).then((r) => r.viewers),
+  leave: (id: string) => call<void>("DELETE", `/tickets/${id}/presence`),
+  addChecklist: (id: string, items: string[]) => call<Items<ChecklistItem>>("POST", `/tickets/${id}/checklist`, { items }).then((r) => r.items),
+  applyChecklist: (id: string, template: string) => call<Items<ChecklistItem>>("POST", `/tickets/${id}/checklist/templates/${template}`).then((r) => r.items),
+  checkItem: (id: string, done: boolean) => call<ChecklistItem>("PATCH", `/checklist/${id}`, { done }),
+  deleteItem: (id: string) => call<void>("DELETE", `/checklist/${id}`),
+  checklistTemplates: () => call<Items<ChecklistTemplate>>("GET", "/checklist-templates").then((r) => r.items),
+  saveChecklistTemplate: (c: Omit<ChecklistTemplate, "id" | "updatedAt">, id?: string) =>
+    id ? call<ChecklistTemplate>("PUT", `/admin/checklist-templates/${id}`, c) : call<ChecklistTemplate>("POST", "/admin/checklist-templates", c),
+  deleteChecklistTemplate: (id: string) => call<void>("DELETE", `/admin/checklist-templates/${id}`),
+  timeEntries: (id: string) => call<{ items: TimeEntry[]; total: number }>("GET", `/tickets/${id}/time`),
+  addTime: (id: string, t: { minutes: number; billable?: boolean; workDate?: string; note?: string }) => call<TimeEntry>("POST", `/tickets/${id}/time`, t),
+  deleteTime: (id: string) => call<void>("DELETE", `/time/${id}`),
+  timeReport: (q: { from?: string; to?: string; org?: string; person?: string }) =>
+    call<{ items: TimeRow[]; from: string; to: string; total: number; billable: number }>("GET", `/reports/time?${qs(q as ListQuery)}`),
+  timeReportCSV: (q: { from?: string; to?: string; org?: string; person?: string }) => download(`/reports/time?${qs({ ...q, format: "csv" } as ListQuery)}`),
+  ticketReport: (q: { from?: string; to?: string; by: ReportBy }) =>
+    call<{ items: ReportRow[]; from: string; to: string; by: ReportBy }>("GET", `/reports/tickets?${qs(q as unknown as ListQuery)}`),
+  ticketReportCSV: (q: { from?: string; to?: string; by: ReportBy }) => download(`/reports/tickets?${qs({ ...q, format: "csv" } as unknown as ListQuery)}`),
+  customFields: () => call<Items<CustomField>>("GET", "/admin/custom-fields").then((r) => r.items),
+  saveCustomField: (c: Omit<CustomField, "id" | "updatedAt">, id?: string) =>
+    id ? call<CustomField>("PUT", `/admin/custom-fields/${id}`, c) : call<CustomField>("POST", "/admin/custom-fields", c),
+  deleteCustomField: (id: string) => call<void>("DELETE", `/admin/custom-fields/${id}`),
+  slaPlans: () => call<Items<SLAPlan>>("GET", "/admin/sla-plans").then((r) => r.items),
+  saveSLAPlan: (p: Omit<SLAPlan, "id">, id?: string) => (id ? call<SLAPlan>("PUT", `/admin/sla-plans/${id}`, p) : call<SLAPlan>("POST", "/admin/sla-plans", p)),
+  deleteSLAPlan: (id: string) => call<void>("DELETE", `/admin/sla-plans/${id}`),
+  webhooks: () => call<{ items: Webhook[]; events: string[]; encryption: boolean }>("GET", "/admin/webhooks"),
+  saveWebhook: (h: Pick<Webhook, "name" | "url" | "events" | "active">, id?: string) =>
+    id ? call<Webhook>("PUT", `/admin/webhooks/${id}`, h) : call<Webhook>("POST", "/admin/webhooks", h),
+  deleteWebhook: (id: string) => call<void>("DELETE", `/admin/webhooks/${id}`),
+  testWebhook: (id: string) => call<WebhookDelivery>("POST", `/admin/webhooks/${id}/test`),
+  rotateWebhook: (id: string) => call<Webhook>("POST", `/admin/webhooks/${id}/secret`),
+  webhookDeliveries: (id: string) => call<Items<WebhookDelivery>>("GET", `/admin/webhooks/${id}/deliveries`).then((r) => r.items),
+  apiTokens: () => call<Items<APIToken>>("GET", "/admin/api-tokens").then((r) => r.items),
+  createAPIToken: (t: { name: string; role: "agent" | "admin"; days: number }) => call<APIToken>("POST", "/admin/api-tokens", t),
+  revokeAPIToken: (id: string) => call<void>("DELETE", `/admin/api-tokens/${id}`),
+  exportPerson: (id: string) => download(`/admin/people/${id}/export`),
+  forgetPerson: (id: string) => call<{ label: string; tickets: number; messages: number; emails: number }>("POST", `/admin/people/${id}/forget`),
+  resetTwoFactor: (id: string) => call<{ wasEnabled: boolean }>("DELETE", `/admin/people/${id}/2fa`),
   survey: (id: string, s: { csat?: number; ces?: number; comment: string }) => call<Ticket>("POST", `/tickets/${id}/survey`, s),
 
   categories: () => call<Items<Category>>("GET", "/categories").then((r) => r.items),

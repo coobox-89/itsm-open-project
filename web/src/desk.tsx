@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Building2, ChevronDown, Combine, FileText, Image as ImageIcon, Link2, Loader2, Mail, MessageSquareQuote, Paperclip, Plus, Tag, X, Zap } from "lucide-react";
+import { Building2, ChevronDown, Combine, FileText, Image as ImageIcon, Link2, Loader2, Mail, MessageSquareQuote, Paperclip, Plus, Siren, Tag, X, Zap } from "lucide-react";
 import { api, fileURL, formatSize, type Attachment, type CannedResponse, type Macro, type Organization, type Ticket, type TicketLink } from "./api";
 import { go } from "./nav";
 import { useStore } from "./store";
@@ -457,6 +457,12 @@ export function ResponsePicker({ list, onPick }: { list: CannedResponse[]; onPic
 
 /** Where a message came from, when it is not the app. */
 export function ChannelBadge({ channel }: { channel?: string }) {
+  if (channel === "event")
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-1.5 py-px text-[10px] font-bold text-rose-700 ring-1 ring-rose-100">
+        <Siren size={10} /> allarme
+      </span>
+    );
   if (channel !== "email") return null;
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-1.5 py-px text-[10px] font-bold text-sky-700 ring-1 ring-sky-100">

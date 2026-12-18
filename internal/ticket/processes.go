@@ -60,9 +60,13 @@ func (s *Service) ModeWorkflows(ctx context.Context, tenantID, mode string) ([]W
 	if err != nil {
 		return nil, err
 	}
+	extra, err := s.activeCustomFields(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Workflow, len(Types))
 	for i, t := range Types {
-		out[i] = compileFor(t, mode, custom)
+		out[i] = withCustom(compileFor(t, mode, custom), extra, t)
 	}
 	return out, nil
 }

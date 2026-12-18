@@ -370,3 +370,52 @@ func TestWorkflowFollowsProcessApproval(t *testing.T) {
 		t.Fatalf("outcome emails = %d, want 1: %v", outcome, mailer.sent)
 	}
 }
+
+// A workflow started by inactivity runs once per period of silence of an
+// open ticket in the stage it watches.
+func TestIdleWorkflow(t *testing.T) {
+	pool, svc, auto, tenant := setup(t)
+	ctx := context.Background()
+	g := automation.Graph{
+		Nodes: []automation.Node{
+			{ID: "t", Type: automation.Trigger, Data: map[string]string{"event": automation.EventIdle, "ticketType": "incident"}},
+			{ID: "n", Type: automation.Notify, Data: map[string]string{"to": "requester", "message": "Ci sei? {{ticket.key}}"}},
+		},
+		Edges: []automation.Edge{{ID: "1", Source: "t", Target: "n"}},
+	}
+	if _, err := auto.Save(ctx, tenant, "admin", automation.Automation{Name: "Promemoria", Enabled: true, Graph: g}); err == nil {
+		t.Fatal("an idle trigger without hours was accepted")
+	}
+	g.Nodes[0].Data["hours"] = "48"
+	if _, err := auto.Save(ctx, tenant, "admin", automation.Automation{Name: "Promemoria", Enabled: true, Graph: g}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := svc.Create(ctx, tenant, "x", ticket.CreateInput{Type: "incident", Title: "Fermo da giorni", Requester: "Anna Rossi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := svc.Create(ctx, tenant, "x", ticket.CreateInput{Type: "incident", Title: "Appena aperto", Requester: "Anna Rossi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InTenant(ctx, pool, tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE tickets SET updated_at = now() - interval '3 days' WHERE id = $1`, old.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := auto.RunIdle(ctx, tenant); err != nil || n != 1 {
+		t.Fatalf("idle runs = %d %v", n, err)
+	}
+	// Still silent, but already reminded: nothing new until the next change.
+	if n, err := auto.RunIdle(ctx, tenant); err != nil || n != 0 {
+		t.Fatalf("second pass = %d %v", n, err)
+	}
+	runs, _ := auto.Runs(ctx, tenant, "", old.ID, 10)
+	if len(runs) != 1 || runs[0].Status != "done" {
+		t.Fatalf("runs of the silent ticket: %+v", runs)
+	}
+	if runs, _ := auto.Runs(ctx, tenant, "", fresh.ID, 10); len(runs) != 0 {
+		t.Fatalf("a fresh ticket was reminded: %+v", runs)
+	}
+}

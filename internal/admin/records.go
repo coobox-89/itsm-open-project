@@ -42,6 +42,8 @@ type Person struct {
 	// (no password yet) or "none". It is filled by the API, never saved.
 	Access      string     `json:"access,omitempty"`
 	LastLoginAt *time.Time `json:"lastLoginAt,omitempty"`
+	// TwoFactor tells whether the person signs in with a second step.
+	TwoFactor bool `json:"twoFactor,omitempty"`
 }
 
 // AuditEvent is one entry of the tamper-evident log.
@@ -198,7 +200,7 @@ func (p *Person) normalize() error {
 	p.Team = strings.TrimSpace(p.Team)
 	p.Manager = strings.TrimSpace(p.Manager)
 	p.Organization = strings.TrimSpace(p.Organization)
-	p.Access, p.LastLoginAt = "", nil
+	p.Access, p.LastLoginAt, p.TwoFactor = "", nil, false
 	if len(p.Organization) > 120 {
 		return ValidationError{"il nome dell'azienda è troppo lungo"}
 	}

@@ -266,6 +266,7 @@ func (s *Service) Merge(ctx context.Context, tenantID, actor, id, intoKey string
 		for _, q := range []string{
 			`UPDATE ticket_comments SET ticket_id = $2 WHERE ticket_id = $1`,
 			`UPDATE attachments SET ticket_id = $2 WHERE ticket_id = $1`,
+			`UPDATE time_entries SET ticket_id = $2 WHERE ticket_id = $1`,
 			// Links of the duplicate move unless the ticket kept has them already.
 			`UPDATE ticket_links l SET a = $2 WHERE a = $1 AND b <> $2
 				AND NOT EXISTS (SELECT 1 FROM ticket_links x WHERE (x.a = $2 AND x.b = l.b) OR (x.b = $2 AND x.a = l.b))`,
@@ -498,6 +499,15 @@ func loadFull(ctx context.Context, tx pgx.Tx, t *Ticket) error {
 	}
 	for i := range t.Comments {
 		t.Comments[i].Attachments = byComment[t.Comments[i].ID]
+	}
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(minutes), 0) FROM time_entries WHERE ticket_id = $1`, t.ID).Scan(&t.TimeSpent); err != nil {
+		return err
+	}
+	if t.Followers, err = followers(ctx, tx, t.ID); err != nil {
+		return err
+	}
+	if t.Checklist, err = checklist(ctx, tx, t.ID); err != nil {
+		return err
 	}
 	return loadLinks(ctx, tx, t)
 }

@@ -1340,6 +1340,34 @@ paths:
       responses:
         "204": { description: Eliminata }
         "404": { $ref: "#/components/responses/Error" }
+  /admin/checklist-templates:
+    post:
+      summary: Crea un modello di checklist
+      operationId: createChecklistTemplate
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/checklist-templates/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un modello di checklist
+      operationId: updateChecklistTemplate
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistTemplate" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un modello (le checklist già sui ticket restano)
+      operationId: deleteChecklistTemplate
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
   /admin/signatures:
     get:
       summary: Firme per gruppo (admin)
@@ -1480,6 +1508,536 @@ paths:
                         note: { type: string }
                         receivedAt: { type: string, format: date-time }
 
+  /auth/login/mfa:
+    post:
+      summary: Completa l'accesso con il codice dell'app di autenticazione o un codice di recupero
+      operationId: loginMFA
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, code]
+              properties:
+                token: { type: string, description: mfa_token ricevuto dall'accesso }
+                code: { type: string, examples: ["123456", "abcd-efgh"] }
+      responses:
+        "200": { $ref: "#/components/responses/AuthSession" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/2fa:
+    get:
+      summary: Stato della verifica in due passaggi della persona
+      operationId: twoFactorStatus
+      responses:
+        "200":
+          description: Stato
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  recoveryCodesLeft: { type: integer }
+                  available: { type: boolean, description: Il server può salvare il segreto (ITSM_ENCRYPTION_KEY) }
+  /auth/2fa/setup:
+    post:
+      summary: Crea il segreto da inquadrare con l'app (non ancora attivo)
+      operationId: twoFactorSetup
+      responses:
+        "200":
+          description: Segreto, URI otpauth e QR
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  uri: { type: string }
+                  qr: { type: string, description: Immagine PNG in un URL data }
+        "422": { $ref: "#/components/responses/Error" }
+  /auth/2fa/enable:
+    post:
+      summary: Attiva la verifica con il primo codice dell'app e restituisce i codici di recupero (una volta sola)
+      operationId: twoFactorEnable
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+      responses:
+        "200":
+          description: Codici di recupero
+          content: { application/json: { schema: { type: object, properties: { recoveryCodes: { type: array, items: { type: string } } } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /auth/2fa/disable:
+    post:
+      summary: Disattiva la verifica con un codice dell'app o di recupero
+      operationId: twoFactorDisable
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+      responses:
+        "204": { description: Disattivata }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/time:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Tempo lavorato sul ticket
+      operationId: listTime
+      responses:
+        "200":
+          description: Registrazioni e totale in minuti
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/TimeEntry" } }
+                  total: { type: integer }
+    post:
+      summary: Registra tempo lavorato sul ticket
+      operationId: addTime
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes]
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 1440 }
+                billable: { type: boolean, default: true }
+                workDate: { type: string, format: date }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Registrato, content: { application/json: { schema: { $ref: "#/components/schemas/TimeEntry" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /time/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Toglie una registrazione di tempo (chi l'ha fatta o un amministratore)
+      operationId: deleteTime
+      responses:
+        "204": { description: Tolta }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/follow:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Segue o smette di seguire il ticket (agente)
+      operationId: follow
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { on: { type: boolean } } } } }
+      responses:
+        "200":
+          description: Chi segue il ticket
+          content: { application/json: { schema: { type: object, properties: { followers: { type: array, items: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/presence:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Segnala che il ticket è aperto (e se si sta scrivendo) e restituisce chi altro lo ha aperto
+      operationId: presence
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { editing: { type: boolean } } } } }
+      responses:
+        "200":
+          description: Le altre persone sul ticket negli ultimi 45 secondi
+          content: { application/json: { schema: { type: object, properties: { viewers: { type: array, items: { $ref: "#/components/schemas/Viewer" } } } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Lascia il ticket
+      operationId: leavePresence
+      responses:
+        "204": { description: Fatto }
+  /tickets/{id}/checklist:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Aggiunge punti alla checklist del ticket
+      operationId: addChecklist
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { type: string, maxLength: 300 } } } } } }
+      responses:
+        "200": { $ref: "#/components/responses/Checklist" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/checklist/templates/{template}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: template, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      summary: Copia i punti di un modello nella checklist del ticket
+      operationId: applyChecklistTemplate
+      responses:
+        "200": { $ref: "#/components/responses/Checklist" }
+        "404": { $ref: "#/components/responses/Error" }
+  /checklist/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      summary: Spunta o toglie la spunta a un punto
+      operationId: checkItem
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { done: { type: boolean } } } } }
+      responses:
+        "200": { description: Il punto, content: { application/json: { schema: { $ref: "#/components/schemas/ChecklistItem" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Toglie un punto dalla checklist
+      operationId: deleteItem
+      responses:
+        "204": { description: Tolto }
+        "404": { $ref: "#/components/responses/Error" }
+  /checklist-templates:
+    get:
+      summary: Modelli di checklist (agente)
+      operationId: listChecklistTemplates
+      responses:
+        "200":
+          description: Modelli
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ChecklistTemplate" } } } } } }
+  /tickets/{id}/ai/rewrite:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Strumenti di scrittura dell'assistente sul testo di una risposta
+      operationId: rewrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, text]
+              properties:
+                action: { type: string, enum: [improve, fix, shorter, formal, friendly, en, it, de, fr, es] }
+                text: { type: string, maxLength: 8000 }
+      responses:
+        "200": { description: Testo riscritto, content: { application/json: { schema: { type: object, properties: { text: { type: string } } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/ai/summary:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Riassunto della conversazione per chi prende in carico il ticket
+      operationId: summarize
+      responses:
+        "200": { description: Riassunto, content: { application/json: { schema: { type: object, properties: { summary: { type: string } } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tickets/{id}/similar:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Ticket simili (embedding con pgvector, altrimenti ricerca full-text)
+      operationId: similar
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 } }
+      responses:
+        "200":
+          description: Ticket simili
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  method: { type: string, enum: [semantic, text] }
+                  items: { type: array, items: { $ref: "#/components/schemas/SimilarTicket" } }
+  /mcp:
+    post:
+      summary: Server Model Context Protocol (Streamable HTTP, risposte JSON)
+      description: |
+        JSON-RPC 2.0. Revisione 2026-07-28 (server/discover, senza sessioni) e revisioni precedenti con initialize.
+        Strumenti: search_tickets, get_ticket, similar_tickets, search_knowledge, create_ticket, add_comment, update_ticket.
+        Si autentica con un token API (Authorization: Bearer alv_…) o una sessione di agente.
+      operationId: mcp
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [jsonrpc, method], properties: { jsonrpc: { type: string }, id: {}, method: { type: string }, params: { type: object } } } } }
+      responses:
+        "200": { description: Risposta JSON-RPC, content: { application/json: { schema: { type: object } } } }
+        "202": { description: Notifica ricevuta }
+        "400": { description: Richiesta o versione del protocollo non valida }
+  /reports/time:
+    get:
+      summary: Tempo lavorato in un periodo per ticket e persona; format=csv lo scarica
+      operationId: timeReport
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Dal primo del mese se manca }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Fino a oggi se manca }
+        - { name: org, in: query, schema: { type: string } }
+        - { name: person, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: Righe del report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/TimeRow" } }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  total: { type: integer }
+                  billable: { type: integer }
+            text/csv:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/tickets:
+    get:
+      summary: Ticket di un periodo per team, assegnatario, azienda, categoria o tipo; format=csv lo scarica
+      operationId: ticketReport
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: Dal primo del mese se manca }
+        - { name: to, in: query, schema: { type: string, format: date }, description: Fino a oggi se manca }
+        - { name: by, in: query, schema: { type: string, enum: [team, assignee, organization, category, type] } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: Righe del report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ReportRow" } }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  by: { type: string }
+            text/csv:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/Error" }
+  /alarms:
+    post:
+      summary: Allarme da un sistema di monitoraggio; apre un incident, le ripetizioni aggiungono una nota, il rientro lo risolve
+      operationId: raiseAlarm
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Alarm" } } } }
+      responses:
+        "200":
+          description: Cosa ha fatto ogni allarme
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action: { type: string, enum: [opened, repeated, recovered, ignored] }
+                        ticketId: { type: string }
+                        ticketKey: { type: string }
+                        resolved: { type: boolean }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/custom-fields:
+    get:
+      summary: Campi personalizzati dei ticket (admin)
+      operationId: listCustomFields
+      responses:
+        "200": { description: Campi, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/CustomField" } }, kinds: { type: array, items: { type: string } } } } } } }
+    post:
+      summary: Crea un campo personalizzato (admin)
+      operationId: createCustomField
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/custom-fields/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un campo personalizzato; la chiave non cambia (admin)
+      operationId: updateCustomField
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/CustomField" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un campo dai moduli; i valori già scritti restano (admin)
+      operationId: deleteCustomField
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/sla-plans:
+    get:
+      summary: Piani SLA per contratto con le aziende collegate (admin)
+      operationId: listSLAPlans
+      responses:
+        "200": { description: Piani, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/SLAPlan" } } } } } } }
+    post:
+      summary: Crea un piano SLA e collega le sue aziende (admin)
+      operationId: createSLAPlan
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/sla-plans/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un piano SLA (admin)
+      operationId: updateSLAPlan
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/SLAPlan" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un piano; le sue aziende tornano al calendario generale (admin)
+      operationId: deleteSLAPlan
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/export:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Tutti i dati di una persona (accesso e portabilità GDPR, admin)
+      operationId: exportPerson
+      responses:
+        "200": { description: Dati della persona in JSON, content: { application/json: { schema: { type: object } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/forget:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Cancella una persona (diritto all'oblio, admin) sostituendo nome ed email con un'etichetta neutra
+      operationId: forgetPerson
+      responses:
+        "200":
+          description: Cosa è cambiato
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  label: { type: string }
+                  tickets: { type: integer }
+                  messages: { type: integer }
+                  emails: { type: integer }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/people/{id}/2fa:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Disattiva la verifica in due passaggi di una persona che ha perso il telefono (admin)
+      operationId: resetTwoFactor
+      responses:
+        "200": { description: Fatto, content: { application/json: { schema: { type: object, properties: { wasEnabled: { type: boolean } } } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/webhooks:
+    get:
+      summary: Webhook dello spazio di lavoro (admin)
+      operationId: listWebhooks
+      responses:
+        "200":
+          description: Webhook ed eventi disponibili
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Webhook" } }
+                  events: { type: array, items: { type: string } }
+                  encryption: { type: boolean }
+    post:
+      summary: Crea un webhook; il segreto di firma torna una volta sola
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/webhooks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      summary: Modifica un webhook
+      operationId: updateWebhook
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } }
+      responses:
+        "200": { description: Salvato, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Elimina un webhook
+      operationId: deleteWebhook
+      responses:
+        "204": { description: Eliminato }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/webhooks/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Invia un evento di prova "ping"
+      operationId: testWebhook
+      responses:
+        "200": { description: Esito, content: { application/json: { schema: { $ref: "#/components/schemas/WebhookDelivery" } } } }
+  /admin/webhooks/{id}/secret:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      summary: Rigenera il segreto di firma (torna una volta sola)
+      operationId: rotateWebhook
+      responses:
+        "200": { description: Nuovo segreto, content: { application/json: { schema: { $ref: "#/components/schemas/Webhook" } } } }
+  /admin/webhooks/{id}/deliveries:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      summary: Ultimi invii del webhook
+      operationId: webhookDeliveries
+      responses:
+        "200":
+          description: Invii
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } } } } } }
+  /admin/api-tokens:
+    get:
+      summary: Token API in vigore (admin, solo persone)
+      operationId: listAPITokens
+      responses:
+        "200":
+          description: Token, senza il segreto
+          content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/APIToken" } } } } } }
+    post:
+      summary: Crea un token API; il token torna una volta sola. Si usa come "Authorization Bearer alv_…"
+      operationId: createAPIToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, maxLength: 80 }
+                role: { type: string, enum: [agent, admin] }
+                days: { type: integer, minimum: 0, maximum: 730, description: 0 non scade }
+      responses:
+        "201": { description: Creato, content: { application/json: { schema: { $ref: "#/components/schemas/APIToken" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /admin/api-tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      summary: Revoca un token API
+      operationId: revokeAPIToken
+      responses:
+        "204": { description: Revocato }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -1538,6 +2096,9 @@ components:
               model: { type: string }
               active: { type: boolean }
   responses:
+    Checklist:
+      description: La checklist del ticket
+      content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" } } } } } }
     CIDetail:
       description: Configuration item
       content: { application/json: { schema: { $ref: "#/components/schemas/CIDetail" } } }
@@ -1902,16 +2463,19 @@ components:
         tenantId: { type: string }
         organization: { type: string }
         demo: { type: boolean }
+        twoFactor: { type: boolean, description: L'accesso chiede il codice dell'app di autenticazione }
         workspaces:
           type: array
           items: { type: object, properties: { id: { type: string }, name: { type: string }, role: { $ref: "#/components/schemas/Role" } } }
     AuthSession:
       type: object
-      required: [access_token, expires_in, user]
+      description: Con la verifica in due passaggi attiva arrivano solo mfa_required e mfa_token, da completare su /auth/login/mfa
       properties:
         access_token: { type: string }
         expires_in: { type: integer, description: Secondi di validità }
         user: { $ref: "#/components/schemas/Me" }
+        mfa_required: { type: boolean }
+        mfa_token: { type: string, description: Vale 5 minuti }
     Session:
       type: object
       properties:
@@ -2038,14 +2602,18 @@ components:
         requester: { type: string }
         category: { type: string }
         priority: { type: integer, minimum: 1, maximum: 4 }
+        timeSpent: { type: integer, description: Minuti di lavoro registrati (solo nel dettaglio) }
+        followers: { type: array, items: { type: string }, description: Chi segue il ticket (solo nel dettaglio, per lo staff) }
+        checklist: { type: array, items: { $ref: "#/components/schemas/ChecklistItem" }, description: Checklist (solo nel dettaglio, per lo staff) }
         status: { $ref: "#/components/schemas/Status" }
         stage: { type: string, description: Fase del workflow nel modello attivo }
         assignee: { type: string }
         swarm: { type: array, items: { type: string }, description: Esperti nello sciame oltre all'owner }
         fields: { type: object, additionalProperties: { type: string }, description: Campi ITIL del ticket }
         organization: { type: string, description: Azienda cliente }
+        slaPlan: { type: string, description: Piano SLA del contratto dell'azienda, quando lo SLA segue il suo calendario }
         tags: { type: array, items: { type: string }, description: Non mostrati al richiedente }
-        channel: { type: string, enum: [web, email], description: Da dove è arrivato il ticket }
+        channel: { type: string, enum: [web, email, event], description: Da dove è arrivato il ticket (event è un allarme del monitoraggio) }
         mergedInto: { type: string, description: Codice del ticket in cui questo duplicato è stato unito }
         links: { type: array, items: { $ref: "#/components/schemas/TicketLink" }, description: Solo nel dettaglio e solo per gli agenti }
         attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" }, description: File del ticket non legati a un messaggio }
@@ -2074,7 +2642,7 @@ components:
               author: { type: string }
               kind: { type: string, enum: [reply, note] }
               body: { type: string }
-              channel: { type: string, enum: [web, email] }
+              channel: { type: string, enum: [web, email, event] }
               attachments: { type: array, items: { $ref: "#/components/schemas/Attachment" } }
               createdAt: { type: string, format: date-time }
     TicketPage:
@@ -2103,6 +2671,8 @@ components:
         type: { type: string, enum: ["", incident, request, problem, change] }
         q: { type: string, maxLength: 200 }
         sort: { type: string, enum: [recent, oldest, updated, priority] }
+        shared: { type: boolean, description: Visibile a tutto il service desk (solo agenti) }
+        mine: { type: boolean, readOnly: true, description: Vista della persona, che la può eliminare }
         createdAt: { type: string, format: date-time, readOnly: true }
     SLA:
       type: object
@@ -2166,6 +2736,7 @@ components:
         open: { type: integer, readOnly: true, description: Ticket aperti assegnati }
         access: { type: string, enum: [active, invited, none], readOnly: true, description: Solo per gli amministratori }
         lastLoginAt: { type: string, format: date-time, readOnly: true }
+        twoFactor: { type: boolean, readOnly: true, description: Verifica in due passaggi attiva (solo per gli amministratori) }
     CountBy:
       type: object
       properties:
@@ -2210,6 +2781,12 @@ components:
           properties:
             muteRequester: { type: boolean }
             muteAgents: { type: boolean }
+        retention:
+          type: object
+          description: Dopo quanti giorni si cancellano i dati vecchi (0 li tiene per sempre, altrimenti da 30 a 3650)
+          properties:
+            closedTickets: { type: integer, description: Ticket chiusi, con messaggi, file e tempo }
+            mailLog: { type: integer, description: Email inviate e ricevute }
         updatedAt: { type: string, format: date-time, readOnly: true }
     AuditEvent:
       type: object
@@ -2279,6 +2856,7 @@ components:
         active: { type: boolean }
         people: { type: integer, readOnly: true }
         open: { type: integer, readOnly: true, description: Ticket aperti }
+        slaPlan: { type: string, readOnly: true, description: Piano SLA del contratto; si assegna dal piano }
     OrganizationList:
       type: object
       properties:
@@ -2361,3 +2939,155 @@ components:
         setOrganization: { type: string }
         addTags: { type: array, items: { type: string } }
         active: { type: boolean }
+    SimilarTicket:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        resolution: { type: string }
+        resolvedAt: { type: string, format: date-time }
+        score: { type: number }
+    Viewer:
+      type: object
+      properties:
+        person: { type: string }
+        editing: { type: boolean, description: Sta scrivendo una risposta o una nota }
+        seenAt: { type: string, format: date-time }
+    ChecklistItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        done: { type: boolean }
+        doneBy: { type: string }
+        doneAt: { type: string, format: date-time }
+    ChecklistTemplate:
+      type: object
+      required: [name, items]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 120 }
+        ticketType: { type: string, enum: ["", incident, request, problem, change] }
+        category: { type: string }
+        items: { type: array, items: { type: string, maxLength: 300 }, maxItems: 100 }
+        auto: { type: boolean, description: Aggiunto da solo ai nuovi ticket del tipo e della categoria }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    CustomField:
+      type: object
+      required: [label, kind]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        key: { type: string, pattern: "^x_[a-z0-9_]{1,40}$", description: Chiave nei campi del ticket; ricavata dal nome se manca e mai cambiata }
+        label: { type: string, maxLength: 80 }
+        kind: { type: string, enum: [text, textarea, select, bool, number, date] }
+        help: { type: string, maxLength: 200 }
+        options: { type: array, items: { type: object, properties: { value: { type: string }, label: { type: string } } } }
+        ticketTypes: { type: array, items: { type: string, enum: [incident, request, problem, change] }, description: Vuoto per tutti i tipi }
+        position: { type: integer }
+        active: { type: boolean }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    SLAPlan:
+      type: object
+      required: [name, hours, targets]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 80 }
+        contract: { type: string, maxLength: 120, description: Riferimento al contratto }
+        hours:
+          type: object
+          properties:
+            timezone: { type: string }
+            start: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            end: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+            workdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+            nationalHolidays: { type: boolean }
+        targets:
+          type: object
+          description: Obiettivi di risoluzione in minuti lavorativi
+          properties: { p1: { type: integer }, p2: { type: integer }, p3: { type: integer }, p4: { type: integer } }
+        closedDates: { type: array, items: { type: string, format: date }, description: Giorni di chiusura del contratto }
+        validUntil: { type: string, description: Scadenza (AAAA-MM-GG); dopo vale il calendario generale }
+        organizations: { type: array, items: { type: string }, description: Aziende sul piano }
+    ReportRow:
+      type: object
+      properties:
+        group: { type: string }
+        opened: { type: integer }
+        resolved: { type: integer }
+        open: { type: integer, description: Ancora aperti oggi }
+        breached: { type: integer, description: Usciti dallo SLA nel periodo }
+        avgHours: { type: number, description: Ore medie dall'apertura alla risoluzione }
+        minutes: { type: integer, description: Tempo lavorato nel periodo }
+    Alarm:
+      type: object
+      required: [title]
+      properties:
+        key: { type: string, description: Stesso problema, stessa chiave; ricavata da origine, CI e titolo se manca }
+        state: { type: string, enum: [firing, resolved] }
+        title: { type: string, maxLength: 250 }
+        description: { type: string }
+        severity: { type: string, enum: [critical, warning, info] }
+        service: { type: string }
+        ci: { type: string }
+        source: { type: string, description: Il sistema di monitoraggio }
+        status: { type: string, description: Formato Alertmanager }
+        alerts: { type: array, items: { type: object }, description: Formato Alertmanager (labels e annotations) }
+    TimeEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        person: { type: string }
+        minutes: { type: integer }
+        billable: { type: boolean }
+        workDate: { type: string, format: date }
+        note: { type: string }
+        createdAt: { type: string, format: date-time }
+    TimeRow:
+      type: object
+      properties:
+        ticketId: { type: string, format: uuid }
+        ticketKey: { type: string }
+        title: { type: string }
+        organization: { type: string }
+        person: { type: string }
+        minutes: { type: integer }
+        billable: { type: integer }
+    Webhook:
+      type: object
+      required: [name, url, events]
+      description: Ogni invio è un POST JSON firmato. X-Alveo-Signature è "sha256=" + HMAC-SHA256 di "<X-Alveo-Timestamp>.<corpo>" con il segreto.
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string, maxLength: 80 }
+        url: { type: string, format: uri }
+        events: { type: array, items: { type: string, enum: [created, stage_changed, assigned, commented, sla_at_risk, sla_breached] } }
+        active: { type: boolean }
+        lastStatus: { type: integer, readOnly: true }
+        lastError: { type: string, readOnly: true }
+        lastAt: { type: string, format: date-time, readOnly: true }
+        secret: { type: string, readOnly: true, description: Solo alla creazione o alla rigenerazione }
+    WebhookDelivery:
+      type: object
+      properties:
+        id: { type: string }
+        event: { type: string }
+        ticketKey: { type: string }
+        status: { type: integer, description: Codice HTTP della risposta, 0 se non è arrivata }
+        error: { type: string }
+        durationMs: { type: integer }
+        createdAt: { type: string, format: date-time }
+    APIToken:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string, description: Inizio del token, per riconoscerlo }
+        role: { type: string, enum: [agent, admin] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        token: { type: string, description: Solo alla creazione }

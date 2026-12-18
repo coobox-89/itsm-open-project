@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { go } from "./nav";
-import { Bookmark, BookmarkPlus, Building2, Tag, ChevronLeft, ChevronRight, Loader2, Search, X } from "lucide-react";
+import { Bookmark, BookmarkPlus, Building2, Tag, Users, ChevronLeft, ChevronRight, Loader2, Search, X } from "lucide-react";
 import { api, type ListSort, type ListView, type SavedView, type TicketPage, type TicketType } from "./api";
 import { stageOf, typeLabel, useStore } from "./store";
 import { ChannelBadge, TagList, useOrganizations } from "./desk";
@@ -70,6 +70,7 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<SavedView[]>([]);
   const [naming, setNaming] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const seq = useRef(0);
 
   // A new search from the top bar (or a link) replaces what is shown here.
@@ -124,10 +125,11 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
 
   const saveView = async (name: string) => {
     try {
-      const v = await api.saveView({ name, view: st.view, type: st.type, q: st.q.trim(), sort: st.sort });
+      const v = await api.saveView({ name, view: st.view, type: st.type, q: st.q.trim(), sort: st.sort, shared: staff && sharing });
       setSaved((xs) => [...xs, v].sort((a, b) => a.name.localeCompare(b.name, "it")));
       setNaming(null);
-      toast(`Vista "${v.name}" salvata`);
+      setSharing(false);
+      toast(v.shared ? `Vista "${v.name}" condivisa con il team` : `Vista "${v.name}" salvata`);
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -258,14 +260,18 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
                 setTyped(v.q);
               }}
               className="inline-flex items-center gap-1.5 py-1 pl-3 pr-1.5"
-              title={`Apri la vista "${v.name}"`}
+              title={v.shared ? `Vista del team "${v.name}"` : `Apri la vista "${v.name}"`}
             >
-              <Bookmark size={12} />
+              {v.shared ? <Users size={12} aria-label="del team" /> : <Bookmark size={12} />}
               {v.name}
             </button>
-            <button onClick={() => void removeView(v)} className="rounded-full p-1 pr-2 opacity-60 hover:opacity-100" aria-label={`Elimina la vista ${v.name}`}>
-              <X size={12} />
-            </button>
+            {v.mine !== false ? (
+              <button onClick={() => void removeView(v)} className="rounded-full p-1 pr-2 opacity-60 hover:opacity-100" aria-label={`Elimina la vista ${v.name}`}>
+                <X size={12} />
+              </button>
+            ) : (
+              <span className="pr-2" />
+            )}
           </span>
         ))}
         {naming === null ? (
@@ -295,6 +301,12 @@ export function TicketList({ initialFilter }: { initialFilter?: string }) {
               aria-label="Nome della vista"
               className="w-44 rounded-full border-0 bg-white px-3 py-1 text-xs ring-1 ring-volt-400 focus:outline-none focus:ring-2 focus:ring-volt-500"
             />
+            {staff && (
+              <label className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-slate-600">
+                <input type="checkbox" checked={sharing} onChange={(e) => setSharing(e.target.checked)} className="accent-[var(--color-volt-500)]" />
+                Condividi con il team
+              </label>
+            )}
             <button type="submit" className="rounded-full bg-volt-500 px-3 py-1 text-xs font-bold text-white hover:bg-volt-600">
               Salva
             </button>

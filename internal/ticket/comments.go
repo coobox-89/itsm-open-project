@@ -62,6 +62,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 	}
 	var acked bool
 	var added Comment
+	var mentions []string
 	err := db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		cur, err := getTx(ctx, tx, id)
 		if err != nil {
@@ -100,6 +101,17 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 		if _, err := tx.Exec(ctx, `UPDATE tickets SET updated_at = $2 WHERE id = $1`, id, s.Now()); err != nil {
 			return err
 		}
+		// People named with @ follow the ticket from now on.
+		if !in.FromRequester {
+			if mentions, err = mentioned(ctx, tx, in.Body, actor); err != nil {
+				return err
+			}
+			for _, m := range mentions {
+				if _, err := tx.Exec(ctx, `INSERT INTO ticket_followers (tenant_id, ticket_id, person) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, tenantID, id, m); err != nil {
+					return err
+				}
+			}
+		}
 		return db.Audit(ctx, tx, tenantID, actor, "ticket.commented", "ticket", id, map[string]string{"kind": in.Kind})
 	})
 	if err != nil {
@@ -114,7 +126,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, actor, id string, in
 	if err != nil {
 		return Ticket{}, err
 	}
-	s.emit(ctx, tenantID, Event{Kind: EventCommented, Ticket: t, Actor: actor, Comment: &added, FromRequester: in.FromRequester})
+	s.emit(ctx, tenantID, Event{Kind: EventCommented, Ticket: t, Actor: actor, Comment: &added, FromRequester: in.FromRequester, Mentions: mentions})
 	return t, nil
 }
 

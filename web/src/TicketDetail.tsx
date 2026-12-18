@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Building2, Clock, Combine, Crown, Hexagon, Lock, Paperclip, MessageSquare, Send, ShieldCheck, Sparkles, Star, UserPlus, UserRound, Wand2, X } from "lucide-react";
 import { api, type Approval, type Attachment, type AutomationRun, type Person, type Suggestion, type Ticket } from "./api";
+import { TimeCard } from "./ops";
+import { AssistCard, WriteTools } from "./aitools";
+import { ChecklistCard, FollowButton, MentionList, PresenceBar, usePresence } from "./collab";
 import { AttachButton, ChannelBadge, FileChip, FileList, LinksCard, MacroMenu, OrganizationSelect, ResponsePicker, TagEditor, TagList, fillResponse, useIsStaff, useResponses } from "./desk";
 import { RunList } from "./flow";
 import { ItilCard, ProcessPanel } from "./ProcessPanel";
@@ -31,6 +34,8 @@ export function TicketDetail({ id }: { id: string }) {
   const { setTicket, toast, people, categories, session, refreshMeta, workflows } = useStore();
   const [t, setT] = useState<Ticket | null>(null);
   const [error, setError] = useState("");
+  const [typing, setTyping] = useState(false);
+  const viewers = usePresence(t?.id ?? "", typing, !!t && session?.user.role !== "requester");
 
   useEffect(() => {
     api.get(id).then(setT).catch((e: Error) => setError(e.message));
@@ -105,7 +110,8 @@ export function TicketDetail({ id }: { id: string }) {
               </p>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-5">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5 lg:shrink-0">
+            {staff && <FollowButton ticketId={t.id} followers={t.followers ?? []} me={session?.user.name ?? ""} onChange={(followers) => setT({ ...t, followers })} />}
             {staff && !t.mergedInto && <MacroMenu ticket={t} onApply={run} />}
             <Ring value={slaPct} color={slaColor[t.sla.state]} size={96} stroke={9}>
               <div>
@@ -123,8 +129,10 @@ export function TicketDetail({ id }: { id: string }) {
         </div>
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_22rem]">
-        <div className="space-y-5">
+      {staff && <PresenceBar viewers={viewers} />}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-5">
           <Card className="p-6">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">Descrizione</h2>
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-7">{t.description || "Nessuna descrizione."}</p>
@@ -155,7 +163,7 @@ export function TicketDetail({ id }: { id: string }) {
 
           <KnowledgePanel ticket={t} staff={staff} />
 
-          {!t.mergedInto && <Composer ticket={t} staff={staff} me={session?.user.name ?? ""} onSent={(nt) => run(Promise.resolve(nt))} />}
+          {!t.mergedInto && <Composer ticket={t} staff={staff} me={session?.user.name ?? ""} onSent={(nt) => run(Promise.resolve(nt))} onTyping={setTyping} />}
           <Activity ticket={t} />
         </div>
 
@@ -250,6 +258,9 @@ export function TicketDetail({ id }: { id: string }) {
             </div>
           </Card>}
           {staff && <LinksCard ticket={t} onChange={run} />}
+          {staff && <AssistCard ticketId={t.id} version={t.updatedAt} />}
+          {staff && <ChecklistCard ticketId={t.id} items={t.checklist ?? []} onChange={(checklist) => setT({ ...t, checklist })} />}
+          {staff && <TimeCard ticketId={t.id} />}
 
           <Card className="p-5">
             <div className="flex items-center justify-between">
@@ -269,6 +280,11 @@ export function TicketDetail({ id }: { id: string }) {
               </div>
             </dl>
             {t.sla.dueAt && t.sla.state !== "met" && <p className="mt-3 text-xs text-slate-500">Scadenza {formatDate(t.sla.dueAt)}, orario lavorativo e festività escluse.</p>}
+            {t.slaPlan && (
+              <p className="mt-2 text-xs text-slate-500" aria-label="Piano SLA">
+                Calendario del contratto: <b className="text-ink-900">{t.slaPlan}</b> ({t.organization})
+              </p>
+            )}
             {t.status === "pending" && <p className="mt-2 text-xs font-semibold text-slate-500">Orologio fermo: {stage?.label.toLowerCase() ?? "in attesa"}.</p>}
           </Card>
 
@@ -308,10 +324,12 @@ function useTypewriter(text: string, speed = 12) {
   return out;
 }
 
-function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolean; me: string; onSent: (t: Ticket) => void }) {
+function Composer({ ticket, staff, me, onSent, onTyping }: { ticket: Ticket; staff: boolean; me: string; onSent: (t: Ticket) => void; onTyping?: (on: boolean) => void }) {
   const { toast } = useStore();
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [body, setBody] = useState("");
+  const writing = body.trim() !== "";
+  useEffect(() => onTyping?.(writing), [writing, onTyping]);
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<Attachment[]>([]);
   const responses = useResponses(staff);
@@ -392,6 +410,15 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
         className={`${inputClass} ${kind === "note" ? "bg-amber-50/60" : ""}`}
         aria-label={kind === "reply" ? "Risposta" : "Nota interna"}
       />
+      {staff && (
+        <MentionList
+          text={body}
+          onPick={(v) => {
+            setBody(v);
+            box.current?.focus();
+          }}
+        />
+      )}
       {files.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {files.map((a) => (
@@ -405,6 +432,7 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <AttachButton ticketId={ticket.id} pending onUploaded={(a) => setFiles((fs) => [...fs, a])} />
         {staff && <ResponsePicker list={responses} onPick={(r) => insert(fillResponse(r.body, ticket, me))} />}
+        {staff && <WriteTools ticketId={ticket.id} text={body} onText={setBody} />}
         {staff && kind === "reply" && signature.trim() && (
           <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
             <input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} /> Firma
@@ -412,7 +440,7 @@ function Composer({ ticket, staff, me, onSent }: { ticket: Ticket; staff: boolea
         )}
       </div>
       <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta prende in carico il ticket." : staff ? "Ctrl + Invio per inviare · ::parola inserisce una risposta pronta" : "Ctrl + Invio per inviare"}</p>
+        <p className="text-[11px] text-slate-500">{staff && kind === "reply" && ticket.status === "new" ? "La prima risposta prende in carico il ticket." : staff ? "Ctrl + Invio per inviare · ::parola inserisce una risposta pronta · @nome avvisa un collega" : "Ctrl + Invio per inviare"}</p>
         <Button onClick={send} disabled={busy || (!body.trim() && files.length === 0)}>
           <Send size={15} /> {!staff ? "Invia" : kind === "reply" ? "Invia risposta" : "Salva nota"}
         </Button>

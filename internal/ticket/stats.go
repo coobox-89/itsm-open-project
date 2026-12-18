@@ -51,7 +51,7 @@ func (s *Service) Stats(ctx context.Context, tenantID string, requesters []strin
 	now := s.Now()
 	err = db.InTenant(ctx, s.Pool, tenantID, func(tx pgx.Tx) error {
 		// Open tickets with their SLA, and the resolved ones of the last 90 days.
-		rows, err := tx.Query(ctx, `SELECT t.id, t.type, t.priority, t.category, t.assignee, t.status, t.created_at, t.resolved_at
+		rows, err := tx.Query(ctx, `SELECT t.id, t.type, t.priority, t.category, t.assignee, t.status, t.created_at, t.resolved_at, t.organization
 			FROM tickets t WHERE `+where+` AND (t.status NOT IN ('resolved', 'closed') OR t.resolved_at > $`+strconv.Itoa(len(args)+1)+`)`,
 			append(args, now.AddDate(0, 0, -90))...)
 		if err != nil {
@@ -66,7 +66,7 @@ func (s *Service) Stats(ctx context.Context, tenantID string, requesters []strin
 		for rows.Next() {
 			var r row
 			var prio int16
-			if err := rows.Scan(&r.t.ID, &r.t.Type, &prio, &r.t.Category, &r.t.Assignee, &r.t.Status, &r.t.CreatedAt, &r.t.ResolvedAt); err != nil {
+			if err := rows.Scan(&r.t.ID, &r.t.Type, &prio, &r.t.Category, &r.t.Assignee, &r.t.Status, &r.t.CreatedAt, &r.t.ResolvedAt, &r.t.Organization); err != nil {
 				rows.Close()
 				return err
 			}
@@ -112,7 +112,7 @@ func (s *Service) Stats(ctx context.Context, tenantID string, requesters []strin
 		var urg []urgent
 		met, resolved := 0, 0
 		for _, r := range list {
-			st := sla.Evaluate(cfg.Calendar, slaInput(cfg, &r.t), now)
+			st := cfg.evaluate(&r.t, now)
 			if !r.open {
 				resolved++
 				if st.State == sla.StateMet {

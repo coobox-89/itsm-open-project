@@ -267,6 +267,11 @@ func (h *handlers) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		h.oauthDone(w, r, "", err)
 		return
 	}
+	if s.MFARequired {
+		// The code of the authenticator app is asked on the sign-in page.
+		h.oauthDone(w, r, "&mfa="+url.QueryEscape(s.MFAToken), nil)
+		return
+	}
 	h.oauthDone(w, r, s.AccessToken+"&expires_in="+strconv.Itoa(s.ExpiresIn), nil)
 }
 
